@@ -55,6 +55,8 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { CabinetToolkit } from "./toolkits/cabinet/tools.ts";
 import * as CabinetHandlers from "./toolkits/cabinet/handlers.ts";
+import { TelegramToolkit } from "./toolkits/telegram/tools.ts";
+import * as TelegramHandlers from "./toolkits/telegram/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -1249,6 +1251,8 @@ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, Proj
 
 const layerCabinetToolkit = toolkitRegistration(CabinetToolkit, CabinetHandlers.layer);
 
+const layerTelegramToolkit = toolkitRegistration(TelegramToolkit, TelegramHandlers.layer);
+
 export const layerAttachmentToolkit = toolkitRegistration(
   AttachmentToolkit,
   AttachmentHandlers.layer,
@@ -1297,6 +1301,7 @@ export const layerTools = Layer.mergeAll(
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerCabinetToolkit,
+  layerTelegramToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
   layerPreviewControlsRegistration,

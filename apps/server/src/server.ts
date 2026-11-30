@@ -54,6 +54,7 @@ import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as CabinetAgentContext from "./cabinet/CabinetAgentContext.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
+import * as VoiceNoteTranscriber from "./speech/VoiceNoteTranscriber.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
@@ -666,6 +667,13 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+// One instance of each, shared by the voice routes and Telegram voice notes; layers memoize by reference.
+const layerSpeechService = SpeechService.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(SpeechModelStore.layer),
+);
+const layerCloudSpeech = CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer));
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   HeldHooksWaker.layer,
@@ -710,7 +718,18 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       const bridge = yield* TelegramBridge.TelegramBridge;
       yield* bridge.start();
     }),
-  ).pipe(Layer.provide(TelegramBridge.layer)),
+  ).pipe(
+    // Exposed so agents' MCP calls notify through the running bot.
+    Layer.provideMerge(
+      TelegramBridge.layer.pipe(
+        Layer.provide(
+          VoiceNoteTranscriber.layer.pipe(
+            Layer.provide(Layer.merge(layerSpeechService, layerCloudSpeech)),
+          ),
+        ),
+      ),
+    ),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -866,13 +885,8 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(PeerLinks.layer),
     ),
   ),
-  Layer.provide(
-    SpeechService.layer.pipe(
-      Layer.provide(layerServerSettings),
-      Layer.provide(SpeechModelStore.layer),
-    ),
-  ),
-  Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+  Layer.provide(layerSpeechService),
+  Layer.provide(layerCloudSpeech),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),

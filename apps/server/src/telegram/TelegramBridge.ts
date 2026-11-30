@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
@@ -28,6 +29,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as VoiceNoteTranscriber from "../speech/VoiceNoteTranscriber.ts";
 import * as TelegramApi from "./TelegramApi.ts";
 import {
   isTelegramReplyStatus,
@@ -37,6 +39,9 @@ import {
   requestPrompt,
   splitReply,
   translateUpdate,
+  VOICE_SILENT,
+  VOICE_UNAVAILABLE,
+  VOICE_UNREADABLE,
 } from "./telegramUpdates.ts";
 
 const PICKER_SIZE = 8;
@@ -73,11 +78,28 @@ function remember(seen: Set<string>, key: string): boolean {
   return true;
 }
 
+const NOTIFY_FAILURES = {
+  off: "Telegram is off. The owner can turn it on in Settings → Telegram.",
+  "not-linked": "No Telegram account is linked. The owner can link one in Settings → Telegram.",
+  unavailable: "Telegram can't be reached right now.",
+} as const;
+
+export class TelegramNotifyError extends Schema.TaggedError<TelegramNotifyError>()(
+  "TelegramNotifyError",
+  { reason: Schema.Literals(["off", "not-linked", "unavailable"]) },
+) {
+  override get message(): string {
+    return NOTIFY_FAILURES[this.reason];
+  }
+}
+
 export class TelegramBridge extends Context.Service<
   TelegramBridge,
   {
     /** Follows the Telegram settings: polls the bot while it is enabled with a token. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    /** Sends plain text to every linked account, split at Telegram's message limit. */
+    readonly notify: (text: string) => Effect.Effect<void, TelegramNotifyError>;
   }
 >()("t3/telegram/TelegramBridge") {}
 
@@ -87,9 +109,12 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
+  const transcriber = yield* VoiceNoteTranscriber.VoiceNoteTranscriber;
   const http = yield* HttpClient.HttpClient;
 
   const readTelegram = settings.getSettings.pipe(Effect.map((value) => value.telegram));
+  /** The bot `serve` is polling, once it answered; notifications go out through it. */
+  let active: TelegramApi.TelegramApi | undefined;
 
   // Lives as long as the bot is on; a span here would put every update into one endless trace.
   const serve = Effect.fnUntraced(function* (token: string) {
@@ -211,6 +236,32 @@ const make = Effect.gen(function* () {
       yield* api.sendChatAction(chatId);
     });
 
+    const forwardVoice = Effect.fn("TelegramBridge.forwardVoice")(function* (
+      chatId: string,
+      updateId: number,
+      fileId: string,
+      threadId: string,
+    ) {
+      yield* api.sendChatAction(chatId);
+      const heard = yield* api.downloadFile(fileId).pipe(
+        Effect.flatMap(transcriber.transcribeOggOpus),
+        Effect.map((text) => ({ text: text.trim() })),
+        Effect.catch((error) =>
+          error._tag === "VoiceInputUnavailableError"
+            ? Effect.succeed({ failure: VOICE_UNAVAILABLE })
+            : Effect.logWarning("Telegram voice note could not be transcribed", {
+                error: error._tag,
+              }).pipe(Effect.as({ failure: VOICE_UNREADABLE })),
+        ),
+      );
+      if ("failure" in heard) return yield* api.sendMessage({ chatId, text: heard.failure });
+      if (heard.text === "") return yield* api.sendMessage({ chatId, text: VOICE_SILENT });
+      for (const part of splitReply(`🎙 ${heard.text}`)) {
+        yield* api.sendMessage({ chatId, text: part });
+      }
+      yield* forward(chatId, updateId, heard.text, threadId);
+    });
+
     const onCallback = Effect.fn("TelegramBridge.onCallback")(function* (input: {
       readonly callbackQueryId: string;
       readonly key: string;
@@ -291,6 +342,8 @@ const make = Effect.gen(function* () {
             return yield* sendStatus(action.chatId, current.threadId);
           case "send":
             return yield* forward(action.chatId, updateId, action.text, current.threadId);
+          case "voice":
+            return yield* forwardVoice(action.chatId, updateId, action.fileId, current.threadId);
           case "callback":
             return yield* onCallback(action);
           case "callback-denied":
@@ -395,6 +448,7 @@ const make = Effect.gen(function* () {
         ),
     );
 
+    active = api;
     yield* Effect.all(
       [
         Effect.forever(poll),
@@ -405,6 +459,12 @@ const make = Effect.gen(function* () {
         ),
       ],
       { concurrency: "unbounded", discard: true },
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (active === api) active = undefined;
+        }),
+      ),
     );
   });
 
@@ -443,7 +503,27 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return TelegramBridge.of({ start });
+  const notify: TelegramBridge["Service"]["notify"] = Effect.fn("TelegramBridge.notify")(
+    function* (text) {
+      const unavailable = () => new TelegramNotifyError({ reason: "unavailable" });
+      const telegram = yield* readTelegram.pipe(Effect.mapError(unavailable));
+      if (!telegram.enabled) return yield* new TelegramNotifyError({ reason: "off" });
+      const api = active;
+      if (api === undefined) return yield* unavailable();
+      if (telegram.allowedUserIds.length === 0) {
+        return yield* new TelegramNotifyError({ reason: "not-linked" });
+      }
+      for (const part of splitReply(text)) {
+        yield* Effect.forEach(
+          telegram.allowedUserIds,
+          (chatId) => api.sendMessage({ chatId, text: part }),
+          { discard: true },
+        ).pipe(Effect.mapError(unavailable));
+      }
+    },
+  );
+
+  return TelegramBridge.of({ start, notify });
 });
 
 export const layer = Layer.effect(TelegramBridge, make);

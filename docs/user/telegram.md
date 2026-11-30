@@ -14,6 +14,12 @@ Telegram runs on the computer hosting T3 Code. It stops while that computer slee
 
 Only linked accounts can use the bot. Remove an account from **Linked accounts** to cut off its access. **Unlink chat** stops Telegram from reaching the thread until you pick one again.
 
-## Limits
+## Voice notes
 
-Voice notes are not supported yet.
+Send a voice note and the bot replies with what it heard, then sends that text to the thread like a typed message. Voice notes can be up to 5 minutes long.
+
+The computer hosting T3 Code transcribes voice notes with its local voice model when one is downloaded. Otherwise it sends the audio to OpenAI or xAI using a key saved in **Settings → Voice**. Set up one of them before you send voice notes. Audio files sent as music or documents are not transcribed.
+
+## Messages from agents
+
+Agents can message you on Telegram when something needs your attention away from the computer, such as a long task finishing or a question only you can answer. These messages go to every linked account. Ask an agent to message you on Telegram when it is done, or put that in a scheduled task.

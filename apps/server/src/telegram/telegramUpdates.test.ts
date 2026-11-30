@@ -2,10 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { TelegramUpdate } from "./TelegramApi.ts";
 import {
+  AUDIO_UNSUPPORTED,
   LINK_REJECTED,
   splitReply,
   translateUpdate,
-  VOICE_UNSUPPORTED,
+  VOICE_TOO_LONG,
 } from "./telegramUpdates.ts";
 
 const OWNER = 7;
@@ -46,9 +47,24 @@ describe("translateUpdate", () => {
       { type: "send", chatId: "7", text: "ship it" },
     ],
     [
-      "the owner's voice note gets a text-only reply",
-      message(OWNER, { voice: { file_id: "x" } }),
-      { type: "reply", chatId: "7", text: VOICE_UNSUPPORTED },
+      "the owner's voice note is transcribed",
+      message(OWNER, { voice: { file_id: "x", duration: 300 } }),
+      { type: "voice", chatId: "7", fileId: "x" },
+    ],
+    [
+      "a voice note over five minutes is refused before it downloads",
+      message(OWNER, { voice: { file_id: "x", duration: 301 } }),
+      { type: "reply", chatId: "7", text: VOICE_TOO_LONG },
+    ],
+    [
+      "an audio file gets a voice-or-text reply",
+      message(OWNER, { audio: { file_id: "x" } }),
+      { type: "reply", chatId: "7", text: AUDIO_UNSUPPORTED },
+    ],
+    [
+      "a stranger's voice note is ignored",
+      message(STRANGER, { voice: { file_id: "x", duration: 3 } }),
+      { type: "ignore" },
     ],
     [
       "/threads opens the picker",
