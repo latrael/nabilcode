@@ -724,11 +724,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     // Exposed so agents' MCP calls notify through the running bot.
     Layer.provideMerge(
       TelegramBridge.layer.pipe(
-        Layer.provide(
-          VoiceNoteTranscriber.layer.pipe(
-            Layer.provide(Layer.merge(layerSpeechService, layerCloudSpeech)),
-          ),
-        ),
+        Layer.provide(VoiceNoteTranscriber.layer.pipe(Layer.provide(layerSpeechService))),
       ),
     ),
   ),

@@ -18,7 +18,7 @@ Only linked accounts can use the bot. Remove an account from **Linked accounts**
 
 Send a voice note and the bot replies with what it heard, then sends that text to the thread like a typed message. Voice notes can be up to 5 minutes long.
 
-The computer hosting T3 Code transcribes voice notes with its local voice model when one is downloaded. Otherwise it sends the audio to OpenAI or xAI using a key saved in **Settings → Voice**. Set up one of them before you send voice notes. Audio files sent as music or documents are not transcribed.
+The computer hosting T3 Code transcribes voice notes with its local voice model, so the audio never leaves it. Download the model in **Settings → Voice** before you send voice notes. Audio files sent as music or documents are not transcribed.
 
 ## Messages from agents
 

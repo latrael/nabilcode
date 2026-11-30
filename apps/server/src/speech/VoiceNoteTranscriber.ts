@@ -1,36 +1,26 @@
-import {
-  type CloudSpeechError,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  type ServerSettingsError,
-} from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as CloudSpeech from "./CloudSpeech.ts";
 import { decodeOggOpus } from "./oggOpus.ts";
 import * as SpeechService from "./SpeechService.ts";
 
-/** Neither a local model is downloaded nor an OpenAI or xAI key is saved on this server. */
+/** No local voice model is downloaded on this server. */
 export class VoiceInputUnavailableError extends Schema.TaggedError<VoiceInputUnavailableError>()(
   "VoiceInputUnavailableError",
   {},
 ) {}
 
-export type VoiceNoteTranscriptionError =
-  | VoiceInputUnavailableError
-  | SpeechService.SpeechError
-  | CloudSpeechError
-  | ServerSettingsError;
+export type VoiceNoteTranscriptionError = VoiceInputUnavailableError | SpeechService.SpeechError;
 
 export class VoiceNoteTranscriber extends Context.Service<
   VoiceNoteTranscriber,
   {
     /**
-     * Transcribes an Ogg/Opus recording of at most five minutes on this server. The voice
-     * destination people pick in Settings is stored per device, so with no device to ask this
-     * prefers the local model and falls back to a saved OpenAI, then xAI, key.
+     * Transcribes an Ogg/Opus recording of at most five minutes with the local model only:
+     * consent to send audio to a cloud provider is given per device, and there is no device here.
      */
     readonly transcribeOggOpus: (
       ogg: Uint8Array,
@@ -40,17 +30,14 @@ export class VoiceNoteTranscriber extends Context.Service<
 
 const make = Effect.gen(function* () {
   const speech = yield* SpeechService.SpeechService;
-  const cloud = yield* CloudSpeech.CloudSpeech;
 
   const transcribeOggOpus = Effect.fn("VoiceNoteTranscriber.transcribeOggOpus")(function* (
     ogg: Uint8Array,
   ) {
     const status = yield* speech.status;
-    const local = status.supported && status.state !== "missing-model";
-    const keys = local ? undefined : yield* cloud.configured;
-    // OpenRouter also needs a model, which is chosen on a device.
-    const provider = keys?.openai ? "openai" : keys?.xai ? "xai" : undefined;
-    if (!local && provider === undefined) return yield* new VoiceInputUnavailableError();
+    if (!status.supported || status.state === "missing-model") {
+      return yield* new VoiceInputUnavailableError();
+    }
 
     const samples = yield* Effect.tryPromise({
       try: () => decodeOggOpus(ogg),
@@ -61,9 +48,7 @@ const make = Effect.gen(function* () {
         }),
     });
     const pcm = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
-    return yield* local || provider === undefined
-      ? speech.transcribe(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      : cloud.transcribe(provider, pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    return yield* speech.transcribe(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
   });
 
   return VoiceNoteTranscriber.of({ transcribeOggOpus });
