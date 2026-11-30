@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -19,6 +20,8 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  formatUsageNote,
+  hasUsageLeft,
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
@@ -156,6 +159,67 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("usage awareness", () => {
+  const weekly = {
+    id: "seven_day",
+    kind: "weekly",
+    label: "Weekly",
+    usedPercent: 40.4,
+    resetsAt: "2026-09-06T16:30:00.000Z",
+  } as const;
+  const opus = { ...weekly, id: "seven_day_opus", label: "Weekly · Opus", modelIds: ["opus"] };
+  const reporting = (windows: ReadonlyArray<ServerProviderUsageWindow>) =>
+    provider({ usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows } });
+
+  it("describes the windows that limit the turn's model in one line", () => {
+    const limited = reporting([{ ...window, usedPercent: 72 }, weekly, opus]);
+    expect(formatUsageNote(limited, "sonnet", now)).toBe(
+      "Your usage limits (from T3 Code): Session 72% used, resets in 2h 0m; Weekly 40% used, resets in 3d 4h.",
+    );
+    expect(formatUsageNote(limited, "opus", now)).toContain("Weekly · Opus 40% used");
+  });
+
+  it("says nothing when the provider reports no live windows", () => {
+    expect(formatUsageNote(undefined, "sonnet", now)).toBeUndefined();
+    expect(formatUsageNote(provider({}), "sonnet", now)).toBeUndefined();
+    expect(formatUsageNote(reporting([]), "sonnet", now)).toBeUndefined();
+    expect(
+      formatUsageNote(reporting([{ ...window, resetsAt: "2026-09-03T11:00:00.000Z" }]), "x", now),
+    ).toBeUndefined();
+    expect(
+      formatUsageNote(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T11:00:00.000Z",
+            windows: [window],
+            unavailable: { reason: "unsupported" },
+          },
+        }),
+        "sonnet",
+        now,
+      ),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    [84, undefined, true],
+    [85, undefined, false],
+    [90, 100, true],
+    [100, 100, false],
+  ] as const)("at %s%% used with limit %s, has usage left: %s", (usedPercent, limit, left) => {
+    expect(hasUsageLeft(reporting([{ ...window, usedPercent }]), "sonnet", now, limit)).toBe(left);
+  });
+
+  it("counts unknown limits, reset windows, and other models' windows as usage left", () => {
+    expect(hasUsageLeft(undefined, "sonnet", now)).toBe(true);
+    expect(hasUsageLeft(provider({}), "sonnet", now)).toBe(true);
+    const spent = reporting([{ ...opus, usedPercent: 100 }]);
+    expect(hasUsageLeft(spent, "sonnet", now)).toBe(true);
+    expect(hasUsageLeft(spent, "opus", now)).toBe(false);
+    expect(hasUsageLeft(spent, "opus", Date.parse("2026-09-07T00:00:00.000Z"))).toBe(true);
+  });
 });
 
 describe("pace", () => {

@@ -559,6 +559,8 @@ export interface ProviderAdapterV2TurnInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
+  /** One line on this agent's own usage limits, sent apart from the user's words. */
+  readonly usageNote?: string;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

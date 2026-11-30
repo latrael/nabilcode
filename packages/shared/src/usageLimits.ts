@@ -26,15 +26,18 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-export function exhaustedUsageWindow(
+/**
+ * The usage windows that limit `model` and have not reset yet. A window with an unknown reset
+ * still counts. Without a model, every window that has not reset.
+ */
+export function liveUsageWindows(
   provider: ServerProvider | undefined,
   now: number,
   model?: string,
-) {
+): ReadonlyArray<ServerProviderUsageWindow> {
   const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = windows.filter(
+  const live = windows.filter(
     (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
       (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model === undefined ||
         window.providerIds === undefined ||
@@ -43,11 +46,11 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
+  if (model === undefined) return live;
   switch (provider?.driver) {
     case "antigravity": {
       const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
+      return live.filter((window) => {
         const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];
         return (
           pool === undefined ||
@@ -58,15 +61,66 @@ export function exhaustedUsageWindow(
       });
     }
     case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
+      // Seat-based plans spend credits only past their plan windows, so the credit cap limits only plans without them.
       const hasPlanWindows = windows.some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+      return live.filter((window) => window.id !== "individual" || !hasPlanWindows);
     }
     default:
-      return exhausted[0];
+      return live;
   }
+}
+
+export function exhaustedUsageWindow(
+  provider: ServerProvider | undefined,
+  now: number,
+  model?: string,
+) {
+  return liveUsageWindows(provider, now, model).find((window) => window.usedPercent >= 100);
+}
+
+/**
+ * Past this share of any usage window, the app stops picking an agent on its own and keeps the
+ * rest for when the user picks it.
+ */
+const USAGE_RESERVE_PERCENT = 85;
+
+/**
+ * False once a usage window that limits `model` reaches `limitPercent`. A provider that reports no
+ * limits counts as having usage left, and the agent comes back when the window resets.
+ */
+export function hasUsageLeft(
+  provider: ServerProvider | undefined,
+  model: string,
+  now: number,
+  limitPercent = USAGE_RESERVE_PERCENT,
+): boolean {
+  return !liveUsageWindows(provider, now, model).some(
+    (window) => window.usedPercent >= limitPercent,
+  );
+}
+
+const MAX_USAGE_NOTE_WINDOWS = 4;
+
+/**
+ * One line for the agent on its own usage for `model`, or undefined when the provider reports no
+ * windows, so an unknown limit is never shown as full or empty.
+ */
+export function formatUsageNote(
+  provider: ServerProvider | undefined,
+  model: string,
+  now: number,
+): string | undefined {
+  if (provider?.usageLimits?.unavailable?.reason === "unsupported") return undefined;
+  const windows = liveUsageWindows(provider, now, model).slice(0, MAX_USAGE_NOTE_WINDOWS);
+  if (windows.length === 0) return undefined;
+  const parts = windows.map((window) => {
+    const resetsAt = resetMillis(window);
+    const used = `${window.label} ${Math.round(window.usedPercent)}% used`;
+    return resetsAt === null ? used : `${used}, resets in ${formatDuration(resetsAt - now)}`;
+  });
+  return `Your usage limits (from T3 Code): ${parts.join("; ")}.`;
 }
 
 export function resolveNewThreadModelSelection(input: {
