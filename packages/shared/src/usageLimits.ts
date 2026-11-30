@@ -14,6 +14,7 @@ import {
   type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type TeamMember,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -123,6 +124,63 @@ export function formatUsageNote(
   return `Your usage limits (from T3 Code): ${parts.join("; ")}.`;
 }
 
+function isProviderSelectable(provider: ServerProvider | undefined): provider is ServerProvider {
+  return (
+    provider?.enabled === true &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider)
+  );
+}
+
+export type TeamTargetSelection =
+  | {
+      readonly type: "selected";
+      readonly selection: ModelSelection;
+      /** The member's first choice, when a later chain entry was picked instead. */
+      readonly fellBackFrom?: ModelSelection;
+    }
+  | { readonly type: "unavailable"; readonly nextResetAt?: string };
+
+/**
+ * The first target in the member's chain that is usable and below `thresholdPercent` on every
+ * window that limits its model. A provider with no reported limits stays eligible.
+ */
+export function selectTeamTarget(
+  member: Pick<TeamMember, "chain">,
+  providers: readonly ServerProvider[],
+  now: number,
+  options: { readonly thresholdPercent: number },
+): TeamTargetSelection {
+  let nextResetAt: number | null = null;
+  for (const [index, selection] of member.chain.entries()) {
+    const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
+    if (!isProviderSelectable(provider)) continue;
+    if (hasUsageLeft(provider, selection.model, now, options.thresholdPercent)) {
+      return {
+        type: "selected",
+        selection,
+        ...(index > 0 ? { fellBackFrom: member.chain[0] } : {}),
+      };
+    }
+    for (const window of liveUsageWindows(provider, now, selection.model)) {
+      const resetsAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+      if (
+        window.usedPercent >= options.thresholdPercent &&
+        Number.isFinite(resetsAt) &&
+        (nextResetAt === null || resetsAt < nextResetAt)
+      )
+        nextResetAt = resetsAt;
+    }
+  }
+  return {
+    type: "unavailable",
+    ...(nextResetAt === null
+      ? {}
+      : { nextResetAt: DateTime.formatIso(DateTime.makeUnsafe(nextResetAt)) }),
+  };
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
@@ -143,10 +201,7 @@ export function resolveNewThreadModelSelection(input: {
   if (
     !provider ||
     !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
+    !isProviderSelectable(fallback) ||
     exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
     (input.settings &&
       !resolveProjectProviderInstanceEnabled(

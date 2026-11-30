@@ -1,0 +1,25 @@
+# Team
+
+The team is a roster of named members you set up in **Settings → Team**. Each member has a role (Lead, Builder, Research, or Runner), instructions, and an ordered list of models.
+
+## Set up a roster
+
+Open **Settings → Team** and choose **Add suggested team** to start from the providers you have connected: a Lead on Claude Opus, a Builder on Codex then Gemini 4 Neon, and Research and Runner on Gemini. A model that is not available is left out, and the page says which. You can also add members one at a time.
+
+For each member you can set:
+
+- **Handle:** what you type after `@` to reach the member. Handles are lowercase and unique.
+- **Role:** the roster needs exactly one Lead.
+- **Instructions:** what the member is for.
+- **Unattended:** lets the app pick this member for scheduled and background work with nobody watching.
+- **Models, in order:** the first model with usage left is the one used.
+
+## Fallback and the reserve
+
+When the app picks a model for a member on its own, it walks the member's list and skips a model whose provider is disabled or signed out, or whose usage window has reached the reserve, 85% by default. The reserve keeps the last part of each window for work you start yourself. A window that has reset counts as fresh, and a provider that reports no limits is treated as having room.
+
+You can change the reserve on the same page. If every model in a list is out, the member is unavailable until the earliest window resets.
+
+Agents can call `t3_team_roster` to see each member, the model it would get right now, whether that is a fallback, and the account's usage.
+
+Handing work to members, from the Lead or with `@` mentions, arrives in a later update. For now the roster only records who is on the team and which model each would use.

@@ -1,0 +1,508 @@
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProviderInstanceId,
+  type TeamMember,
+  type TeamMemberRole,
+} from "@t3tools/contracts";
+import {
+  TeamMemberRole as TeamMemberRoleSchema,
+  type UnifiedSettings,
+} from "@t3tools/contracts/settings";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+
+import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import {
+  getDefaultProviderInstanceModel,
+  providerInstanceEntriesFor,
+} from "../../providerInstances";
+import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
+import { Alert, AlertDescription } from "../ui/alert";
+import { Button } from "../ui/button";
+import { DraftInput } from "../ui/draft-input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import {
+  buildSuggestedTeam,
+  TEAM_ROLE_LABELS,
+  teamHandleProblem,
+  type TeamIssue,
+  uniqueTeamHandle,
+  validateTeam,
+} from "./TeamSettings.logic";
+import { useSettingsScope } from "./SettingsScopeContext";
+import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
+import { searchableSetting } from "./settingsSearch";
+
+const isRole = (value: unknown): value is TeamMemberRole =>
+  TeamMemberRoleSchema.literals.some((literal) => literal === value);
+
+function describeIssue(issue: TeamIssue, labels: ReadonlyMap<string, string>): string {
+  const name = "memberId" in issue ? (labels.get(issue.memberId) ?? issue.memberId) : "";
+  switch (issue.kind) {
+    case "handle-invalid":
+      return `${name} needs a handle of lowercase letters, digits, - or _, starting with a letter.`;
+    case "handle-duplicate":
+      return `${name} shares its handle with another member.`;
+    case "chain-empty":
+      return `${name} needs at least one model.`;
+    case "lead-count":
+      return issue.count === 0
+        ? "The team needs a Lead."
+        : `The team has ${issue.count} Leads; it needs exactly one.`;
+  }
+}
+
+export function TeamSettingsRoute() {
+  const { environment, scope } = useSettingsScope();
+  if (!environment) {
+    return (
+      <p className="p-8 text-sm text-muted-foreground">
+        {scope.kind === "environment"
+          ? `Reconnect ${scope.label} to set up the team.`
+          : "Connect an environment to set up the team."}
+      </p>
+    );
+  }
+  return <TeamSettings key={environment.environmentId} environmentId={environment.environmentId} />;
+}
+
+function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const settings = useEnvironmentSettings(environmentId);
+  const { team } = settings;
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const [missing, setMissing] = useState<ReadonlyArray<string>>([]);
+
+  const saveMembers = (members: ReadonlyArray<TeamMember>) =>
+    updateSettings({ team: { members: [...members] } });
+  const updateMember = (id: string, patch: Partial<TeamMember>) =>
+    saveMembers(
+      team.members.map((member) => (member.id === id ? { ...member, ...patch } : member)),
+    );
+
+  const issues = validateTeam(team.members);
+  const labels = new Map(team.members.map((member) => [member.id, member.label]));
+
+  const addSuggested = () => {
+    const suggested = buildSuggestedTeam(providers);
+    setMissing(suggested.missing);
+    if (suggested.members.length > 0) saveMembers(suggested.members);
+  };
+  const addMember = () => {
+    const entries = providerInstanceEntriesFor(providers, settings, null);
+    const entry = entries.find((candidate) => candidate.isAvailable !== false) ?? entries[0];
+    const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+    if (!entry || !model) {
+      toastManager.add({
+        type: "error",
+        title: "No model to start from",
+        description: "Connect a provider first.",
+      });
+      return;
+    }
+    const id = uniqueTeamHandle(
+      "member",
+      team.members.map((member) => member.id),
+    );
+    saveMembers([
+      ...team.members,
+      {
+        id,
+        label: "New member",
+        role: team.members.some((member) => member.role === "lead") ? "builder" : "lead",
+        instructions: "",
+        chain: [createModelSelection(entry.instanceId, model)],
+        unattended: false,
+      },
+    ]);
+  };
+
+  return (
+    <SettingsPageContainer>
+      <SettingsSection id="team" title="Team">
+        <SettingsRow
+          serverScoped
+          {...searchableSetting("team-reserve")}
+          settingKeys={["team"]}
+          description="Past this share of any usage window, the app stops choosing a model on its own and moves down the member's list. Models you pick directly still run until the window is full."
+          control={
+            <DraftInput
+              className="w-full sm:w-24"
+              size="sm"
+              type="number"
+              min={1}
+              max={100}
+              value={String(team.reservePercent)}
+              disabled={!canWrite}
+              onCommit={(next) => {
+                const percent = Math.round(Number(next));
+                if (Number.isFinite(percent) && percent >= 1 && percent <= 100)
+                  updateSettings({ team: { reservePercent: percent } });
+              }}
+              aria-label="Usage reserve percent"
+            />
+          }
+        />
+        <SettingsRow
+          title="Suggested team"
+          description={
+            missing.length > 0
+              ? `Added without: ${missing.join(", ")}. Connect those providers and add them by hand.`
+              : "Lead on Claude Opus, Builder on Codex then Gemini 4 Neon, Research and Runner on Gemini. Uses the providers connected here."
+          }
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!canWrite || team.members.length > 0}
+              onClick={addSuggested}
+            >
+              Add suggested team
+            </Button>
+          }
+        />
+        {team.members.length > 0 && issues.length > 0 ? (
+          <div className="px-3 py-2 sm:px-4">
+            <Alert variant="warning">
+              <AlertDescription>
+                {issues.map((issue) => describeIssue(issue, labels)).join(" ")}
+              </AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
+      </SettingsSection>
+      {team.members.map((member) => (
+        <MemberSection
+          key={member.id}
+          member={member}
+          members={team.members}
+          settings={settings}
+          environmentId={environmentId}
+          canWrite={canWrite}
+          onChange={(patch) => updateMember(member.id, patch)}
+          onRemove={() => saveMembers(team.members.filter((entry) => entry.id !== member.id))}
+        />
+      ))}
+      <SettingsSection id="team-members" title="Members" hideTitle>
+        <SettingsRow
+          serverScoped
+          {...searchableSetting("team-members")}
+          settingKeys={["team"]}
+          description="Each member has a role, instructions, and an ordered list of models. The first one with usage left is used."
+          control={
+            <Button size="xs" variant="outline" disabled={!canWrite} onClick={addMember}>
+              <PlusIcon />
+              Add member
+            </Button>
+          }
+        />
+      </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
+
+function MemberSection({
+  member,
+  members,
+  settings,
+  environmentId,
+  canWrite,
+  onChange,
+  onRemove,
+}: {
+  readonly member: TeamMember;
+  readonly members: ReadonlyArray<TeamMember>;
+  readonly settings: UnifiedSettings;
+  readonly environmentId: EnvironmentId;
+  readonly canWrite: boolean;
+  readonly onChange: (patch: Partial<TeamMember>) => void;
+  readonly onRemove: () => void;
+}) {
+  const setChain = (chain: ReadonlyArray<ModelSelection>) => {
+    const [first, ...rest] = chain;
+    if (first) onChange({ chain: [first, ...rest] });
+  };
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(providers, settings, null);
+  const addToChain = () => {
+    const entry = entries[0];
+    const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+    if (entry && model) setChain([...member.chain, createModelSelection(entry.instanceId, model)]);
+  };
+  const saveHandle = (next: string) => {
+    const handle = next.trim();
+    if (handle === member.id) return;
+    const problem = teamHandleProblem(handle, member.id, members);
+    if (problem) {
+      toastManager.add({
+        type: "error",
+        title: "Handle not saved",
+        description:
+          problem === "invalid"
+            ? "Use lowercase letters, digits, - or _, starting with a letter."
+            : "Another member already has that handle.",
+      });
+      return;
+    }
+    onChange({ id: handle });
+  };
+
+  return (
+    <SettingsSection
+      title={member.label}
+      headerAction={
+        <Button
+          size="xs"
+          variant="ghost-destructive"
+          disabled={!canWrite}
+          onClick={onRemove}
+          aria-label={`Remove ${member.label}`}
+        >
+          <XIcon />
+          Remove
+        </Button>
+      }
+    >
+      <SettingsRow
+        title="Name"
+        control={
+          <DraftInput
+            className="w-full sm:w-56"
+            size="sm"
+            value={member.label}
+            disabled={!canWrite}
+            onCommit={(next) => next.trim() && onChange({ label: next.trim() })}
+            aria-label={`${member.label} name`}
+          />
+        }
+      />
+      <SettingsRow
+        title="Handle"
+        description="What you type after @ to reach this member."
+        control={
+          <DraftInput
+            className="w-full sm:w-56"
+            size="sm"
+            font="mono"
+            value={member.id}
+            disabled={!canWrite}
+            onCommit={saveHandle}
+            spellCheck={false}
+            aria-label={`${member.label} handle`}
+          />
+        }
+      />
+      <SettingsRow
+        title="Role"
+        control={
+          <Select
+            value={member.role}
+            onValueChange={(value) => {
+              if (isRole(value)) onChange({ role: value });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full sm:w-48"
+              disabled={!canWrite}
+              aria-label={`${member.label} role`}
+            >
+              <SelectValue>{TEAM_ROLE_LABELS[member.role]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {TeamMemberRoleSchema.literals.map((role) => (
+                <SelectItem hideIndicator key={role} value={role}>
+                  {TEAM_ROLE_LABELS[role]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        title="Unattended"
+        description="Lets the app pick this member for scheduled and background work with nobody watching."
+        control={
+          <Switch
+            checked={member.unattended}
+            disabled={!canWrite}
+            onCheckedChange={(checked) => onChange({ unattended: Boolean(checked) })}
+            aria-label={`${member.label} unattended`}
+          />
+        }
+      />
+      <div className="grid gap-1.5 px-3 py-3 sm:px-4">
+        <label className="text-sm" htmlFor={`team-instructions-${member.id}`}>
+          Instructions
+        </label>
+        <DraftTextarea
+          id={`team-instructions-${member.id}`}
+          value={member.instructions}
+          disabled={!canWrite}
+          onCommit={(instructions) => onChange({ instructions })}
+        />
+      </div>
+      <div className="grid gap-2 px-3 py-3 sm:px-4">
+        <span className="text-sm">Models, in order</span>
+        {member.chain.map((selection, index) => (
+          <ChainEntry
+            key={`${selection.instanceId}:${selection.model}:${member.chain.slice(0, index).filter((earlier) => earlier.instanceId === selection.instanceId && earlier.model === selection.model).length}`}
+            index={index}
+            selection={selection}
+            count={member.chain.length}
+            settings={settings}
+            environmentId={environmentId}
+            canWrite={canWrite}
+            onChange={(next) =>
+              setChain(member.chain.map((entry, position) => (position === index ? next : entry)))
+            }
+            onMove={(offset) => {
+              const next = [...member.chain];
+              const [moved] = next.splice(index, 1);
+              if (moved) next.splice(index + offset, 0, moved);
+              setChain(next);
+            }}
+            onRemove={() => setChain(member.chain.filter((_, position) => position !== index))}
+          />
+        ))}
+        <div>
+          <Button size="xs" variant="outline" disabled={!canWrite} onClick={addToChain}>
+            <PlusIcon />
+            Add model
+          </Button>
+        </div>
+      </div>
+    </SettingsSection>
+  );
+}
+
+function DraftTextarea({
+  value,
+  onCommit,
+  ...rest
+}: {
+  readonly id: string;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onCommit: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState<{ readonly from: string; readonly text: string } | null>(null);
+  const text = draft?.from === value ? draft.text : value;
+  return (
+    <Textarea
+      {...rest}
+      rows={3}
+      value={text}
+      onChange={(event) => setDraft({ from: value, text: event.target.value })}
+      onBlur={() => {
+        if (draft && draft.text !== value) onCommit(draft.text);
+        setDraft(null);
+      }}
+    />
+  );
+}
+
+function ChainEntry({
+  index,
+  count,
+  selection,
+  settings,
+  environmentId,
+  canWrite,
+  onChange,
+  onMove,
+  onRemove,
+}: {
+  readonly index: number;
+  readonly count: number;
+  readonly selection: ModelSelection;
+  readonly settings: UnifiedSettings;
+  readonly environmentId: EnvironmentId;
+  readonly canWrite: boolean;
+  readonly onChange: (next: ModelSelection) => void;
+  readonly onMove: (offset: -1 | 1) => void;
+  readonly onRemove: () => void;
+}) {
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(providers, settings, null);
+  const activeEntry = entries.find((entry) => entry.instanceId === selection.instanceId);
+  const pickModel = (instanceId: ProviderInstanceId, model: string) =>
+    onChange(pickModelSelection(selection, instanceId, model));
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <span className="w-5 text-xs text-muted-foreground">{index + 1}.</span>
+      <ProviderModelPicker
+        environmentId={environmentId}
+        activeInstanceId={selection.instanceId}
+        model={selection.model}
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={getCustomModelOptionsByInstance(
+          settings,
+          providers,
+          selection.instanceId,
+          selection.model,
+        )}
+        triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+        onInstanceModelChange={pickModel}
+      />
+      {activeEntry ? (
+        <TraitsPicker
+          provider={activeEntry.driverKind}
+          models={activeEntry.models}
+          model={selection.model}
+          modelOptions={selection.options ?? []}
+          allowPromptInjectedEffort={false}
+          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+          onModelOptionsChange={(options) =>
+            onChange(createModelSelection(selection.instanceId, selection.model, options))
+          }
+        />
+      ) : null}
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        disabled={!canWrite || index === 0}
+        onClick={() => onMove(-1)}
+        aria-label="Move up"
+      >
+        <ArrowUpIcon />
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        disabled={!canWrite || index === count - 1}
+        onClick={() => onMove(1)}
+        aria-label="Move down"
+      >
+        <ArrowDownIcon />
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost-destructive"
+        disabled={!canWrite || count === 1}
+        onClick={onRemove}
+        aria-label="Remove model"
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+}

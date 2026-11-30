@@ -1386,6 +1386,35 @@ export const TelegramSettings = Schema.Struct({
 });
 export type TelegramSettings = typeof TelegramSettings.Type;
 
+export const TeamMemberRole = Schema.Literals(["lead", "builder", "research", "runner"]);
+export type TeamMemberRole = typeof TeamMemberRole.Type;
+
+const TEAM_RESERVE_PERCENT = 85;
+
+export const TeamMember = Schema.Struct({
+  /** The member's lowercase @handle, unique in the roster. */
+  id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,31}$/)),
+  label: TrimmedNonEmptyString,
+  role: TeamMemberRole,
+  instructions: Schema.String,
+  /** Targets in order of preference; later entries stand in when earlier ones are out of usage. */
+  chain: Schema.NonEmptyArray(ModelSelection),
+  /** Whether the app may pick this member on its own, with no user present. */
+  unattended: Schema.Boolean,
+});
+export type TeamMember = typeof TeamMember.Type;
+
+export const TeamSettings = Schema.Struct({
+  /** The Team thread; empty until one is created. */
+  threadId: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Past this share of a usage window the app stops picking a target on its own. */
+  reservePercent: Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 100 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(TEAM_RESERVE_PERCENT)),
+  ),
+  members: Schema.Array(TeamMember).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type TeamSettings = typeof TeamSettings.Type;
+
 export type CabinetAgentToolsOffReason = "disabled" | "no-agent-token" | "offline";
 
 /** Why agents get no Cabinet MCP tools, or null when they do. */
@@ -1455,6 +1484,11 @@ export const ServerSettings = Schema.Struct({
         linkCode: "",
         threadId: "",
       }),
+    ),
+  ),
+  team: TeamSettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({ threadId: "", reservePercent: TEAM_RESERVE_PERCENT, members: [] }),
     ),
   ),
   speechModelId: Schema.String.pipe(
@@ -1925,6 +1959,15 @@ export const ServerSettingsPatch = Schema.Struct({
       allowedUserIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
       linkCode: Schema.optionalKey(TrimmedString),
       threadId: Schema.optionalKey(TrimmedString),
+    }),
+  ),
+  team: Schema.optionalKey(
+    Schema.Struct({
+      threadId: Schema.optionalKey(Schema.String),
+      reservePercent: Schema.optionalKey(
+        Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
+      ),
+      members: Schema.optionalKey(Schema.Array(TeamMember)),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

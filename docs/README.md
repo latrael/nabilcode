@@ -18,6 +18,7 @@
 - [Import browser sessions](./user/browser-import.md)
 - [Use T3 Code as your default browser](./user/default-browser.md)
 - [Usage and limits](./user/usage.md)
+- [Team](./user/team.md)
 - [Secrets](./user/secrets.md)
 - [Telegram](./user/telegram.md)
 - [Product usage data](./user/telemetry.md)
