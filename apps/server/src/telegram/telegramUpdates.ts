@@ -9,7 +9,8 @@ import type { TelegramUpdate } from "./TelegramApi.ts";
 export const LINK_REJECTED = "Ask the owner for a link code in Settings → Telegram.";
 export const AUDIO_UNSUPPORTED = "Send a voice note or text. Audio files aren't supported.";
 export const VOICE_TOO_LONG = "That voice note is over 5 minutes. Send a shorter one.";
-export const VOICE_UNAVAILABLE = "Set up voice input in Settings → Voice to send voice notes.";
+export const VOICE_UNAVAILABLE =
+  "Download the local voice model in Settings → Voice to send voice notes.";
 export const VOICE_UNREADABLE = "Couldn't transcribe that voice note. Try again or send text.";
 export const VOICE_SILENT = "Couldn't hear anything in that voice note.";
 const MAX_VOICE_SECONDS = 5 * 60;
