@@ -217,6 +217,23 @@ rules to connected environments that support shared settings. Offline environmen
 and older servers keep their previous values. Changing a rule does not reopen
 already settled threads.
 
+## See every project at once
+
+Open the dashboard from the grid button in the top bar, or choose **Open dashboard** in the
+command palette. Each project has a card with what is running, what needs you, when it was
+last active and its latest chats, busiest first. **New chat** on a card starts a thread in that
+project, and the search box filters the cards by project name.
+
+The strip above the cards puts the latest finished or running task in front, with the other
+live tasks beside it. New tasks appear on their own, and a task that just finished stays in
+front for 2 minutes.
+
+Turn on **Follow finished tasks**, in the dashboard header or the command palette, to open each
+top-level chat as it finishes. It waits while you are typing or a dialog is open, and switches at
+most every few seconds. Moving to another page yourself cancels a pending switch, and Settings
+and Usage are never left on their own. Turn it off from the same two places. Each device keeps
+its own choice.
+
 ## Link a pull request
 
 The server finds the PR for each unsettled thread's saved branch, even when your
