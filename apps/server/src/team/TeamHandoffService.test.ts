@@ -29,12 +29,16 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TeamHandoffService from "./TeamHandoffService.ts";
+import * as TeamService from "./TeamService.ts";
 
 const teamThreadId = ThreadId.make("thread:team");
 const leadProjectId = ProjectId.make("project:general");
 const memberProjectId = ProjectId.make("project:app");
 const leadRunId = RunId.make("run:lead");
-const leadRootNodeId = NodeId.make("node:lead-root");
+const leadRootNodeId = NodeId.make("run:lead:root");
+const projectLeadThreadId = ThreadId.make("thread:project-lead");
+const helperThreadId = ThreadId.make("thread:helper");
+const memberThreadId = ThreadId.make("thread:member");
 const userMessageId = MessageId.make("message:user");
 const checkedAt = "2026-09-03T11:00:00.000Z";
 
@@ -62,7 +66,7 @@ const members: ReadonlyArray<TeamMember> = [
     label: "Lead",
     role: "lead",
     instructions: "",
-    chain: [target("claude", "opus")],
+    chain: [target("claudeAgent", "opus")],
     unattended: false,
   },
   {
@@ -119,32 +123,97 @@ const harness = (options: {
   readonly codexDisabledInMemberProject?: boolean;
 }) => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
-  const parent = {
+  const thread = (
+    id: ThreadId,
+    projectId: ProjectId,
+    parentThreadId: ThreadId | null,
+    runId: RunId,
+    messageId: MessageId,
+    message: Record<string, unknown>,
+    subagents: ReadonlyArray<Record<string, unknown>> = [],
+  ) => ({
     thread: {
-      id: teamThreadId,
-      projectId: leadProjectId,
+      id,
+      projectId,
       worktreePath: null,
       runtimeMode: "full-access",
       interactionMode: "default",
+      lineage: {
+        parentThreadId,
+        relationshipToParent: parentThreadId === null ? null : "subagent",
+        rootThreadId: teamThreadId,
+      },
     },
     runs: [
       {
-        id: leadRunId,
+        id: runId,
         ordinal: 1,
         status: "running",
-        rootNodeId: leadRootNodeId,
+        rootNodeId: NodeId.make(`${runId}:root`),
         providerInstanceId: ProviderInstanceId.make("claude"),
+        userMessageId: messageId,
+      },
+    ],
+    messages: [{ id: messageId, ...message }],
+    subagents,
+  });
+  const records = new Map([
+    [
+      teamThreadId,
+      thread(
+        teamThreadId,
+        leadProjectId,
+        null,
+        leadRunId,
         userMessageId,
-      },
+        options.scheduled === true
+          ? { creationSource: "server", scheduledTaskId: ScheduledTaskId.make("nightly") }
+          : { creationSource: "web" },
+        [
+          {
+            childThreadId: projectLeadThreadId,
+            runId: leadRunId,
+            team: { memberId: "lead", projectLead: true },
+          },
+          { childThreadId: helperThreadId, runId: leadRunId, team: { memberId: "research" } },
+        ],
+      ),
     ],
-    messages: [
-      {
-        id: userMessageId,
-        creationSource: options.scheduled === true ? "server" : "web",
-        ...(options.scheduled === true ? { scheduledTaskId: ScheduledTaskId.make("nightly") } : {}),
-      },
+    [
+      projectLeadThreadId,
+      thread(
+        projectLeadThreadId,
+        memberProjectId,
+        teamThreadId,
+        RunId.make("run:project-lead"),
+        MessageId.make("message:project-lead"),
+        { creationSource: "mcp" },
+        [{ childThreadId: memberThreadId, team: { memberId: "builder" } }],
+      ),
     ],
-  };
+    [
+      helperThreadId,
+      thread(
+        helperThreadId,
+        leadProjectId,
+        teamThreadId,
+        RunId.make("run:helper"),
+        MessageId.make("message:helper"),
+        { creationSource: "mcp" },
+      ),
+    ],
+    [
+      memberThreadId,
+      thread(
+        memberThreadId,
+        memberProjectId,
+        projectLeadThreadId,
+        RunId.make("run:member"),
+        MessageId.make("message:member"),
+        { creationSource: "mcp" },
+      ),
+    ],
+  ]);
   const layer = TeamHandoffService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -170,13 +239,24 @@ const harness = (options: {
         } as never),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([
-            provider("claude"),
+            provider("claudeAgent"),
             provider("codex", options.codexUsedPercent),
             provider("antigravity"),
           ]),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(parent as never),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              (records.get(threadId) ??
+                thread(
+                  threadId,
+                  leadProjectId,
+                  null,
+                  RunId.make("run:other"),
+                  MessageId.make("message:other"),
+                  { creationSource: "web" },
+                )) as never,
+            ),
           hasReceipt: () => Effect.succeed(false),
           dispatch: (command) =>
             Effect.sync(() => {
@@ -210,6 +290,22 @@ const harness = (options: {
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "" }),
         Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        Layer.mock(TeamService.TeamService)({
+          roster: Effect.succeed({
+            reservePercent: 85,
+            members: [
+              {
+                id: "builder",
+                label: "Builder",
+                role: "builder",
+                unattended: true,
+                instructions: "",
+                target: target("codex", "gpt-6.1-sol"),
+                windows: [],
+              },
+            ],
+          }),
+        }),
       ),
     ),
   );
@@ -328,6 +424,52 @@ describe("TeamHandoffService.assign", () => {
       scheduled: false,
       code: "invalid_request",
     },
+    {
+      name: "a project lead assigning outside its project",
+      caller: projectLeadThreadId,
+      assignments: [{ member: "builder", task: "Fix it.", projectId: leadProjectId }],
+      scheduled: false,
+      code: "capability_denied",
+    },
+    {
+      name: "a project lead starting another project lead",
+      caller: projectLeadThreadId,
+      assignments: [
+        { member: "lead", task: "Run it.", projectId: memberProjectId, asProjectLead: true },
+      ],
+      scheduled: false,
+      code: "capability_denied",
+    },
+    {
+      name: "a member below a project lead",
+      caller: memberThreadId,
+      assignments: [{ member: "builder", task: "Fix it." }],
+      scheduled: false,
+      code: "capability_denied",
+    },
+    {
+      name: "a member the Lead started without a team",
+      caller: helperThreadId,
+      assignments: [{ member: "builder", task: "Fix it." }],
+      scheduled: false,
+      code: "capability_denied",
+    },
+    {
+      name: "an attended member under a project lead a scheduled Lead turn started",
+      caller: projectLeadThreadId,
+      assignments: [{ member: "research", task: "Look it up." }],
+      scheduled: true,
+      code: "capability_denied",
+    },
+    {
+      name: "a project lead from a member that is not a lead",
+      caller: teamThreadId,
+      assignments: [
+        { member: "builder", task: "Run it.", projectId: memberProjectId, asProjectLead: true },
+      ],
+      scheduled: false,
+      code: "invalid_request",
+    },
   ] as const)(
     "refuses $name and starts none of the work",
     ({ caller, assignments, scheduled, code }) =>
@@ -342,5 +484,62 @@ describe("TeamHandoffService.assign", () => {
           assert.deepEqual(dispatched, []);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("starts a project lead with its project, the roster, and a report-back brief", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-09-03T12:00:00.000Z"));
+      const { dispatched, layer } = harness({});
+      yield* Effect.gen(function* () {
+        const service = yield* TeamHandoffService.TeamHandoffService;
+        yield* service.assign(scope(), {
+          assignments: [
+            {
+              member: "lead",
+              task: "Ship the export feature.",
+              projectId: memberProjectId,
+              asProjectLead: true,
+            },
+          ],
+        });
+        const [request] = requests(dispatched);
+        assert.deepEqual(request?.type === "delegated_task.request" && request.team, {
+          memberId: "lead",
+          projectLead: true,
+        });
+        const task = request?.type === "delegated_task.request" ? request.task : "";
+        assert.include(task, 'You lead the team for project "App".');
+        assert.include(task, "- builder (Builder, builder): codex gpt-6.1-sol.");
+        assert.isTrue(task.endsWith("Ship the export feature."));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lets a project lead assign members in its own project", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-09-03T12:00:00.000Z"));
+      const { dispatched, layer } = harness({});
+      yield* Effect.gen(function* () {
+        const service = yield* TeamHandoffService.TeamHandoffService;
+        const result = yield* service.assign(scope(projectLeadThreadId), {
+          assignments: [
+            { member: "builder", task: "Write the exporter." },
+            { member: "research", task: "Check the file format.", projectId: memberProjectId },
+          ],
+        });
+        assert.deepEqual(
+          result.tasks.map((task) => task.projectId),
+          [memberProjectId, memberProjectId],
+        );
+        for (const request of requests(dispatched)) {
+          assert.include(request, {
+            parentThreadId: projectLeadThreadId,
+            parentRunId: RunId.make("run:project-lead"),
+            completionWake: "always",
+          });
+          assert.notProperty(request, "projectId");
+        }
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });

@@ -27,7 +27,7 @@ const TeamAssignTool = Tool.make("t3_team_assign", {
     TeamHandoffService.TeamHandoffService,
   ],
   description:
-    "Team Lead only: give members tasks by handle, optionally in another projectId. Each runs on the member's current model and its result wakes you, so end your turn after assigning. Reuse clientRequestId to retry. task_status and task_cancel take each taskId.",
+    "Team Lead and project leads only: give members tasks by handle, optionally in another projectId; asProjectLead makes the lead member run a team there. Each runs on the member's current model and its result wakes you, so end your turn after assigning. Reuse clientRequestId to retry. task_status and task_cancel take each taskId.",
   parameters: TeamHandoffService.TeamAssignInput,
   success: TeamHandoffService.TeamAssignResult,
 })

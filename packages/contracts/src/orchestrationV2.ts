@@ -924,6 +924,8 @@ export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChi
 /** A task the Team Lead handed to a roster member, and the chain entry it stood in for. */
 export const OrchestrationV2TeamTask = Schema.Struct({
   memberId: TrimmedNonEmptyString,
+  /** The member leads a team in its project and may assign members there. */
+  projectLead: Schema.optional(Schema.Literal(true)),
   fallbackFrom: Schema.optional(
     Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String }),
   ),

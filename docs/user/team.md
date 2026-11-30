@@ -30,4 +30,10 @@ Ask the Lead for something and it hands parts of the work to members. Each membe
 
 When the Lead's turn started on its own, such as from a schedule, it can only hand work to members marked **Unattended**.
 
+## Project teams
+
+For bigger work in one repository, the Lead can start a project team: it hands the task to the Lead member as a project lead in that project. The project lead splits the work among members, who run in the same project, and reports back to the Lead when they finish. The Lead hears from a project lead more than once: when it hands work out, and again with its report.
+
+A project lead can only assign work in its own project, and its members cannot assign work at all.
+
 Only the Lead in the Team thread can assign work. Talking to a member directly with `@` arrives in a later update.
