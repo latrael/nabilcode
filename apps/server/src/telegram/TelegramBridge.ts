@@ -1,4 +1,5 @@
 import {
+  type AutonomyAuditEntry,
   CommandId,
   MessageId,
   ThreadId,
@@ -23,6 +24,8 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
+import * as AutonomyPolicy from "../autonomy/AutonomyPolicy.ts";
+import { inTeamTree } from "../autonomy/shellAskRules.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -32,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as VoiceNoteTranscriber from "../speech/VoiceNoteTranscriber.ts";
 import * as TelegramApi from "./TelegramApi.ts";
 import {
+  approvalPrompt,
   isTelegramReplyStatus,
   LINK_REJECTED,
   REQUEST_EXPIRED,
@@ -64,6 +68,12 @@ type CallbackEntry =
       readonly label: string;
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly kind: "approval";
+      readonly approvalId: string;
+      readonly decision: "allow" | "deny";
+      readonly label: string;
     };
 
 const threadTitle = (title: string) => title.trim() || "Untitled thread";
@@ -110,6 +120,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const transcriber = yield* VoiceNoteTranscriber.VoiceNoteTranscriber;
+  const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
   const http = yield* HttpClient.HttpClient;
 
   const readTelegram = settings.getSettings.pipe(Effect.map((value) => value.telegram));
@@ -285,6 +296,27 @@ const make = Effect.gen(function* () {
         yield* api.answerCallbackQuery({ callbackQueryId: input.callbackQueryId });
         return yield* edit(`Now talking to ${entry.title}.`);
       }
+      if (entry.kind === "approval") {
+        const answered = yield* autonomy
+          .respond({ id: entry.approvalId, decision: entry.decision, via: "telegram" })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Telegram could not answer an approval", { cause }).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+        for (const [key, other] of callbacks) {
+          if (other.kind === "approval" && other.approvalId === entry.approvalId) {
+            callbacks.delete(key);
+          }
+        }
+        yield* api.answerCallbackQuery({
+          callbackQueryId: input.callbackQueryId,
+          ...(answered ? {} : { text: REQUEST_EXPIRED }),
+        });
+        return answered ? yield* edit(`${input.messageText}\n\n→ ${entry.label}`) : undefined;
+      }
       const responded = yield* threads
         .dispatch({
           type: "runtime-request.respond",
@@ -420,6 +452,35 @@ const make = Effect.gen(function* () {
       );
     });
 
+    const promptApproval = Effect.fn("TelegramBridge.promptApproval")(function* (
+      entry: AutonomyAuditEntry,
+    ) {
+      const shell = entry.threadId === null ? undefined : yield* mappedThread(entry.threadId);
+      const choices = [
+        { label: "Allow", decision: "allow" as const },
+        { label: "Deny", decision: "deny" as const },
+      ];
+      yield* sendToAllowed(approvalPrompt(entry, shell && threadTitle(shell.title)), [
+        choices.map((choice) => ({
+          text: choice.label,
+          data: register({
+            kind: "approval",
+            approvalId: entry.id,
+            decision: choice.decision,
+            label: choice.label === "Allow" ? "Allowed" : "Denied",
+          }),
+        })),
+      ]);
+    });
+
+    const inTeam = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { team } = yield* settings.getSettings;
+      if (team.threadId === "") return false;
+      if (threadId === team.threadId) return true;
+      const shell = yield* threads.getThreadShell(threadId);
+      return inTeamTree(team.threadId, threadId, Option.fromNullishOr(shell));
+    });
+
     // Runs for every domain event; most return before any work is needed.
     const onEvent = Effect.fnUntraced(
       function* (event: OrchestrationV2DomainEvent) {
@@ -436,6 +497,8 @@ const make = Effect.gen(function* () {
             ) {
               return;
             }
+            // A turn the owner did not start is a proactive message; quiet hours hold it back.
+            if (yield* autonomy.quietHoursActive) return;
           }
           if (!remember(replied, run.id)) return;
           return yield* deliverReply(event.threadId, run);
@@ -445,7 +508,9 @@ const make = Effect.gen(function* () {
         if (request.status !== "pending" || request.responseCapability.type === "not_resumable") {
           return;
         }
-        if (event.threadId !== (yield* readTelegram).threadId) return;
+        if (event.threadId !== (yield* readTelegram).threadId && !(yield* inTeam(event.threadId))) {
+          return;
+        }
         if (!remember(prompted, request.id)) return;
         yield* promptRequest(event.threadId, request);
       },
@@ -464,6 +529,13 @@ const make = Effect.gen(function* () {
         Stream.runForEach(engine.streamDomainEvents, onEvent).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Telegram thread event stream failed", { cause }),
+          ),
+        ),
+        Stream.runForEach(autonomy.opened, (entry) =>
+          promptApproval(entry).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Telegram could not send an approval", { cause }),
+            ),
           ),
         ),
       ],

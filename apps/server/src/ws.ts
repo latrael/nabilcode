@@ -9,6 +9,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as TeamHandoffService from "./team/TeamHandoffService.ts";
+import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 
@@ -1543,6 +1544,7 @@ export const layerWsRpc = (
       const cabinet = yield* CabinetService.CabinetService;
       const cabinetIngest = yield* CabinetIngest.CabinetIngest;
       const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
+      const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -2920,6 +2922,11 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.teamCreateThread]: () => teamHandoffs.createTeamThread,
+        [WS_METHODS.autonomySubscribe]: () => autonomy.subscribe,
+        [WS_METHODS.autonomyRespond]: (input) =>
+          autonomy
+            .respond({ id: input.id, decision: input.decision, via: "app" })
+            .pipe(Effect.map((answered) => ({ answered }))),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>
@@ -3572,6 +3579,7 @@ export const layer = Layer.unwrap(
     const cabinet = yield* CabinetService.CabinetService;
     const cabinetIngest = yield* CabinetIngest.CabinetIngest;
     const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
+    const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -3670,6 +3678,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(CabinetService.CabinetService, cabinet)),
               Layer.provide(Layer.succeed(CabinetIngest.CabinetIngest, cabinetIngest)),
               Layer.provide(Layer.succeed(TeamHandoffService.TeamHandoffService, teamHandoffs)),
+              Layer.provide(Layer.succeed(AutonomyPolicy.AutonomyPolicy, autonomy)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

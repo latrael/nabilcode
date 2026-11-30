@@ -108,6 +108,7 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { runProvenance } from "../autonomy/runProvenance.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -3389,8 +3390,23 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      // An outside client has no run here to vouch for it; a run's untrusted input travels on.
+      const senderRun = parent && ThreadManagementService.latestActiveRun(parent);
+      const untrusted =
+        parent === undefined ||
+        (senderRun !== undefined &&
+          (yield* runProvenance(parent.thread.id, senderRun).pipe(
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read the sending run."),
+            ),
+          )).untrusted);
       const result = yield* threadManagement
         .sendToThread({
+          ...(untrusted ? { untrusted: true as const } : {}),
           projectId: target.thread.projectId,
           commandId: stableCommandId({
             scope,

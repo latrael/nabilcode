@@ -3,7 +3,6 @@ import {
   NodeId,
   OrchestrationDispatchCommandError,
   OrchestratorMcpFailure,
-  type OrchestrationV2Run,
   ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -19,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { runProvenance } from "../autonomy/runProvenance.ts";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import { type McpInvocationScope, requireThreadScope } from "../mcp/McpInvocationContext.ts";
 import { dispatchFailure, unavailable } from "../mcp/threadAccess.ts";
@@ -29,9 +29,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-
-/** A Lead turn may follow wakes back this far to find who started it. */
-const MAX_WAKE_HOPS = 16;
 
 export const TeamAssignment = Schema.Struct({
   member: TrimmedNonEmptyString,
@@ -97,28 +94,6 @@ const make = Effect.gen(function* () {
 
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
   const records = threads.getThreadRecords;
-
-  // Wakes carry no source of their own, so a wake turn answers for the turn it woke from.
-  const startedUnattended = Effect.fn("TeamHandoffService.startedUnattended")(function* (
-    threadId: ThreadId,
-    run: OrchestrationV2Run,
-  ) {
-    let current = run;
-    for (let hop = 0; hop < MAX_WAKE_HOPS; hop++) {
-      const { messages } = yield* records(threadId, ["messages"], {
-        messageIds: [current.userMessageId],
-      });
-      const message = messages[0];
-      if (message === undefined) return false;
-      if (message.scheduledTaskId !== undefined) return true;
-      const wokeFrom = message.delegatedCompletion?.parentRunId;
-      if (wokeFrom === undefined) return message.creationSource === "server";
-      const { runs } = yield* records(threadId, ["runs"], { runIds: [wokeFrom] });
-      if (runs[0] === undefined) return false;
-      current = runs[0];
-    }
-    return false;
-  }, Effect.mapError(unavailable));
 
   const worktreeBase = Effect.fn("TeamHandoffService.worktreeBase")(function* (input: {
     readonly projectId: ProjectId;
@@ -192,7 +167,10 @@ const make = Effect.gen(function* () {
         );
       }
       const parentNodeId = parentRun.rootNodeId;
-      const unattended = yield* startedUnattended(scope.thread.threadId, parentRun);
+      const { unattended } = yield* runProvenance(scope.thread.threadId, parentRun).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.mapError(unavailable),
+      );
       const providers = yield* registry.getProviders;
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());

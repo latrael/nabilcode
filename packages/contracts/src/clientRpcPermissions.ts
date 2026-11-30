@@ -57,6 +57,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   // Saves the Team thread in settings, as configuring the team does.
   [WS_METHODS.teamCreateThread]: AuthSettingsWriteScope,
+  // Answering an approval lets an agent act, as answering its own approval request does.
+  [WS_METHODS.autonomyRespond]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,

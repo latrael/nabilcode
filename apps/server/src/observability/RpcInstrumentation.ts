@@ -187,6 +187,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsCreateNew]: "orchestration",
   [WS_METHODS.projectsCreateFromThread]: "orchestration",
   [WS_METHODS.teamCreateThread]: "orchestration",
+  [WS_METHODS.autonomySubscribe]: "autonomy",
+  [WS_METHODS.autonomyRespond]: "autonomy",
   [WS_METHODS.shellOpenInEditor]: "workspace",
   [WS_METHODS.filesystemBrowse]: "workspace",
   [WS_METHODS.filesystemGetMetadata]: "workspace",

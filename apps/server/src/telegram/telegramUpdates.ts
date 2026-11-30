@@ -1,4 +1,5 @@
 import type {
+  AutonomyAuditEntry,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
   ProviderApprovalDecision,
@@ -193,4 +194,21 @@ export function requestPrompt(
     };
   }
   return { text: `${threadTitle} needs your input. Answer this in nabilcode.`, choices: [] };
+}
+
+/** How an approval the autonomy policy holds reads in Telegram. */
+export function approvalPrompt(
+  entry: Pick<AutonomyAuditEntry, "summary" | "target" | "untrusted">,
+  threadTitle: string | undefined,
+): string {
+  return [
+    threadTitle === undefined ? "An agent needs approval." : `${threadTitle} needs approval.`,
+    entry.summary,
+    entry.target === "" ? undefined : `Target: ${entry.target}`,
+    entry.untrusted
+      ? "Started from untrusted input (a webhook, email or outside agent)."
+      : undefined,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n\n");
 }

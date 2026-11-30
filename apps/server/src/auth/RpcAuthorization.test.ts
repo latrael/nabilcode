@@ -78,6 +78,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.cabinetProposalCounts,
       WS_METHODS.cabinetGetProposal,
       WS_METHODS.cabinetSubscribeEvents,
+      WS_METHODS.autonomySubscribe,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
@@ -90,6 +91,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.cabinetRejectProposal,
       WS_METHODS.cabinetIngestProject,
       WS_METHODS.cabinetUnlinkProject,
+      WS_METHODS.autonomyRespond,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }

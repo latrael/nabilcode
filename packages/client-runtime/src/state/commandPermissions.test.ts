@@ -210,6 +210,7 @@ describe("command permissions", () => {
     WS_METHODS.cabinetRejectProposal,
     WS_METHODS.cabinetIngestProject,
     WS_METHODS.cabinetUnlinkProject,
+    WS_METHODS.autonomyRespond,
   ])("uses the target grant for both availability and execution of %s", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;

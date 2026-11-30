@@ -1402,6 +1402,11 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
+  /**
+   * From outside the owner's control: a webhook, email, issue or external agent. A run that
+   * holds one never acts on approval-gated actions without asking.
+   */
+  untrusted: Schema.optional(Schema.Literal(true)),
   /** A scheduled delivery that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
@@ -3155,6 +3160,7 @@ export const OrchestrationV2Command = Schema.Union([
         context: Schema.optional(OrchestrationMessageContext),
         titleSeed: Schema.optional(TrimmedNonEmptyString),
         scheduledTaskId: Schema.optional(ScheduledTaskId),
+        untrusted: OrchestrationV2ConversationMessage.fields.untrusted,
         senderThreadId: Schema.optional(ThreadId),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -3390,6 +3396,7 @@ export const OrchestrationV2Command = Schema.Union([
     guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,
     scheduledTaskId: Schema.optional(ScheduledTaskId),
+    untrusted: OrchestrationV2ConversationMessage.fields.untrusted,
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
@@ -3589,6 +3596,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Runs the child in this project instead of the parent's. */
     projectId: Schema.optional(ProjectId),
     team: Schema.optional(OrchestrationV2TeamTask),
+    /** The parent run held untrusted input; the child's task message carries it on. */
+    untrusted: OrchestrationV2ConversationMessage.fields.untrusted,
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

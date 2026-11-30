@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -22,6 +23,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as AutonomyPolicy from "../autonomy/AutonomyPolicy.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { assertNotLinked, assertSameLink, callerLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -49,6 +51,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  readOnly?: true,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -70,6 +73,7 @@ type Forwarded<P, A, E, R> = (
 let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
+let readOnlyOf: <Handler>(declaration: Declaration<Handler>) => boolean;
 
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
@@ -88,28 +92,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #readOnly: boolean;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    readOnly: boolean,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#readOnly = readOnly;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, readOnly) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        readOnly === true,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    readOnlyOf = (declaration) => declaration.#readOnly;
   }
 }
 
@@ -145,10 +154,17 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
   declare(
     (params: P) => handle(params),
     () => Effect.void,
+    undefined,
+    true,
   );
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
+  declare(
+    (params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))),
+    undefined,
+    undefined,
+    true,
+  );
 
 export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
@@ -406,6 +422,46 @@ const linksUnavailable = new OrchestratorMcpFailure({
   message: "This environment cannot reach linked environments.",
 });
 
+const AUDIT_TARGET_KEYS = ["threadId", "projectId", "scheduledTaskId", "taskId", "worktreePath"];
+
+const auditTarget = (params: unknown): string => {
+  if (!Predicate.isObject(params)) return "";
+  for (const key of AUDIT_TARGET_KEYS) {
+    const value: unknown = (params as Record<string, unknown>)[key];
+    if (typeof value === "string") return value;
+  }
+  return "";
+};
+
+/** Changes made with no one there land in the audit log; a failed record never fails the call. */
+const audited =
+  <P, A, E, R>(
+    policy: AutonomyPolicy.AutonomyPolicy["Service"],
+    tool: string,
+    handle: (params: P) => Effect.Effect<A, E, R>,
+  ) =>
+  (params: P) =>
+    McpInvocationContext.McpInvocationContext.pipe(
+      Effect.flatMap((scope) =>
+        handle(params).pipe(
+          Effect.onExit((exit) =>
+            policy
+              .recordToolAction({
+                tool,
+                target: auditTarget(params),
+                threadId: scope.thread?.threadId ?? null,
+                succeeded: Exit.isSuccess(exit),
+              })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not record an unattended tool call", { tool, cause }),
+                ),
+              ),
+          ),
+        ),
+      ),
+    );
+
 /**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
@@ -419,6 +475,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const autonomy = yield* Effect.serviceOption(AutonomyPolicy.AutonomyPolicy);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -457,6 +514,18 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
+  }
+  if (Option.isSome(autonomy)) {
+    for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
+      if (readOnlyOf(declaration) || handlers[name] === undefined) continue;
+      handlers[name] = audited(
+        autonomy.value,
+        name,
+        handlers[name] as (
+          params: object,
+        ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>,
+      );
+    }
   }
   return handlers as Toolkit.HandlersFrom<Tools>;
 });

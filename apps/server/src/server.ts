@@ -9,6 +9,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as TelegramBridge from "./telegram/TelegramBridge.ts";
+import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
@@ -729,6 +730,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Layer.provide(VoiceNoteTranscriber.layer.pipe(Layer.provide(layerSpeechService))),
       ),
     ),
+    // Approvals agents wait on: answered over WebSocket and as Telegram buttons, asked from /mcp.
+    Layer.provideMerge(AutonomyPolicy.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
