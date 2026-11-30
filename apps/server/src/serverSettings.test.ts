@@ -1664,12 +1664,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
         const withCabinet = yield* serverSettings.updateSettings({
           cabinet: { enabled: true, token: "cabinet-literal", agentToken: "cabinet-agent-literal" },
+          telegram: { botToken: "telegram-literal" },
         });
         const settingsFile = yield* fileSystem.readFileString(serverConfig.settingsPath);
         assert.notInclude(settingsFile, "cabinet-literal");
         assert.notInclude(settingsFile, "cabinet-agent-literal");
+        assert.notInclude(settingsFile, "telegram-literal");
         assert.isTrue(Option.isSome(yield* secrets.get("cabinet-token")));
         assert.isTrue(Option.isSome(yield* secrets.get("cabinet-agentToken")));
+        assert.isTrue(Option.isSome(yield* secrets.get("telegram-bot-token")));
+        assert.equal(withCabinet.telegram.botToken, "telegram-literal");
         assert.equal(withCabinet.cabinet.token, "cabinet-literal");
         assert.equal(withCabinet.cabinet.agentToken, "cabinet-agent-literal");
         const cabinetForClient = ServerSettingsModule.redactServerSettingsForClient(withCabinet, {
@@ -1677,9 +1681,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         }).cabinet;
         assert.equal(cabinetForClient.token, SECRET_REDACTED);
         assert.equal(cabinetForClient.agentToken, SECRET_REDACTED);
+        const telegramForClient = ServerSettingsModule.redactServerSettingsForClient(withCabinet, {
+          secretReferences: true,
+        }).telegram;
+        assert.equal(telegramForClient.botToken, SECRET_REDACTED);
         // Saving the form back with the redacted token keeps the stored one.
-        const resaved = yield* serverSettings.updateSettings({ cabinet: cabinetForClient });
+        const resaved = yield* serverSettings.updateSettings({
+          cabinet: cabinetForClient,
+          telegram: telegramForClient,
+        });
         assert.deepEqual(resaved.cabinet, withCabinet.cabinet);
+        assert.deepEqual(resaved.telegram, withCabinet.telegram);
 
         // A client that cannot decode references sees saved secrets and can send them back.
         const usageReference = {
@@ -1696,6 +1708,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const withUsage = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: { openai: usageReference, xai: "literal-fixture" },
           cabinet: { token: usageReference, agentToken: usageReference },
+          telegram: { botToken: usageReference },
           textGenerators: {
             [router]: {
               kind: "openaiCompatible",
@@ -1730,6 +1743,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.equal(legacy.cabinet.token, SECRET_REDACTED);
         assert.equal(legacy.cabinet.agentToken, SECRET_REDACTED);
+        assert.equal(legacy.telegram.botToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
         assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
         const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
@@ -1738,6 +1752,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const echoed = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: legacy.cloudSpeechCredentials,
           cabinet: legacy.cabinet,
+          telegram: legacy.telegram,
           sourceControlHosts: legacy.sourceControlHosts,
           usageLimitSources: legacy.usageLimitSources,
           textGenerators: legacy.textGenerators,
@@ -1749,6 +1764,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.deepEqual(echoed.cabinet.token, usageReference);
         assert.deepEqual(echoed.cabinet.agentToken, usageReference);
+        assert.deepEqual(echoed.telegram.botToken, usageReference);
         assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
         assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
         assert.deepEqual(echoed.cloudSpeechCredentials, {
@@ -1840,6 +1856,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "cloudSpeechCredentials.openrouter",
         "cabinet.token",
         "cabinet.agentToken",
+        "telegram.botToken",
         "usageLimitSources.*.managementKey",
         "textGenerators.*.apiKey",
       ]);

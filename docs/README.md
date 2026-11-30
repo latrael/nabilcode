@@ -19,6 +19,7 @@
 - [Use T3 Code as your default browser](./user/default-browser.md)
 - [Usage and limits](./user/usage.md)
 - [Secrets](./user/secrets.md)
+- [Telegram](./user/telegram.md)
 - [Product usage data](./user/telemetry.md)
 - [Remote access](./user/remote-access.md)
 - [Guest links](./user/guest-links.md)
