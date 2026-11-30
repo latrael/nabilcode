@@ -1,8 +1,13 @@
-import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+  TeamLedgerSnapshot,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TeamHandoffService from "../../../team/TeamHandoffService.ts";
+import * as TeamLedger from "../../../team/TeamLedger.ts";
 import * as TeamService from "../../../team/TeamService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -35,4 +40,16 @@ const TeamAssignTool = Tool.make("t3_team_assign", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const TeamToolkit = Toolkit.make(TeamRosterTool, TeamAssignTool);
+const TeamLedgerTool = Tool.make("t3_team_ledger", {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [McpInvocationContext.McpInvocationContext, TeamLedger.TeamLedger],
+  description:
+    "What the team is doing: needsYou (waiting on the user), inFlight (running or queued tasks), recentlyDone (last 24h, with outcome and result preview).",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: TeamLedgerSnapshot,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+export const TeamToolkit = Toolkit.make(TeamRosterTool, TeamAssignTool, TeamLedgerTool);

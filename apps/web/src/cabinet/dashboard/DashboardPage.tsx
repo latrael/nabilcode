@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -31,6 +32,7 @@ import {
   useProjects,
   useQuietThreadShells,
 } from "~/state/entities";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { useUiStateStore } from "~/uiStateStore";
@@ -42,6 +44,7 @@ import {
   type DashboardProjectSummary,
 } from "./dashboard.logic";
 import { useFollowFinishedTasks } from "./followFinishedTasks";
+import { TeamSection } from "./TeamSection";
 
 type ThreadStatus = ReturnType<typeof cabinetThreadStatus>;
 
@@ -80,6 +83,7 @@ export function DashboardPage() {
     statusOf: (thread) => statusByKey.get(threadKeyOf(thread))?.status ?? "idle",
     nowMs,
   });
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const projectTitleByKey = new Map(
     projects.map((project) => [
       `${project.environmentId}:${project.id}`,
@@ -166,6 +170,13 @@ export function DashboardPage() {
               ) : null}
             </section>
           ) : null}
+          {primaryEnvironmentId === null ? null : (
+            <TeamSection
+              environmentId={primaryEnvironmentId}
+              nowMs={nowMs}
+              projectTitles={projectTitleByKey}
+            />
+          )}
           {summaries.length > 0 ? (
             <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
               {summaries.map((summary) => (
