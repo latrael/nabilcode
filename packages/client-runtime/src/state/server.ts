@@ -1832,6 +1832,14 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.teamCreateThread,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    // The ledger moves with run state the client does not mirror, so it is polled while shown.
+    teamLedger: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team:ledger",
+      tag: WS_METHODS.teamLedger,
+      staleTimeMs: 10_000,
+      refreshIntervalMs: 15_000,
+      idleTtlMs: 0,
+    }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",
       tag: WS_METHODS.serverListTextGeneratorModels,

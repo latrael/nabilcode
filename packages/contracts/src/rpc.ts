@@ -338,6 +338,7 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
+import { TeamLedgerError, TeamLedgerSnapshot } from "./teamLedger.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
   StorageCleanupReport,
@@ -446,6 +447,7 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
 
   teamCreateThread: "team.createThread",
+  teamLedger: "team.ledger",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1581,6 +1583,12 @@ const WsTeamCreateThreadRpc = Rpc.make(WS_METHODS.teamCreateThread, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsTeamLedgerRpc = Rpc.make(WS_METHODS.teamLedger, {
+  payload: Schema.Struct({}),
+  success: TeamLedgerSnapshot,
+  error: Schema.Union([TeamLedgerError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsCreateNewRpc = Rpc.make(WS_METHODS.projectsCreateNew, {
   payload: ProjectCreateNewInput,
   success: ProjectCreateNewResult,
@@ -2361,6 +2369,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsTeamCreateThreadRpc,
+  WsTeamLedgerRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,

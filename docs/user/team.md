@@ -31,3 +31,11 @@ Ask the Lead for something and it hands parts of the work to members. Each membe
 When the Lead's turn started on its own, such as from a schedule, it can only hand work to members marked **Unattended**.
 
 Only the Lead in the Team thread can assign work. Talking to a member directly with `@` arrives in a later update.
+
+## Who's doing what
+
+The team keeps no separate task list: it reads the Team thread's tasks, and anything under them, as they are. That gives three groups: **needs you** (an approval or question is waiting), **in flight** (running or queued, with the member, model and project), and **done** in the last 24 hours (completed, failed or cancelled, with the start of the result).
+
+- **Lead:** each turn in the Team thread starts with a short summary of the ledger, left out when it is empty. `t3_team_ledger` returns the full lists.
+- **Dashboard:** a Team section lists what needs you and what is in flight, each linking to its thread. It appears when there is something to show.
+- **Telegram:** while your Telegram thread is the Team thread, `/status` answers with the three groups instead of the thread's status.

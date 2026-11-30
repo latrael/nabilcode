@@ -9,6 +9,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as TeamHandoffService from "./team/TeamHandoffService.ts";
+import * as TeamLedger from "./team/TeamLedger.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 
@@ -1543,6 +1544,7 @@ export const layerWsRpc = (
       const cabinet = yield* CabinetService.CabinetService;
       const cabinetIngest = yield* CabinetIngest.CabinetIngest;
       const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
+      const teamLedger = yield* TeamLedger.TeamLedger;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -2920,6 +2922,7 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.teamCreateThread]: () => teamHandoffs.createTeamThread,
+        [WS_METHODS.teamLedger]: () => teamLedger.ledger,
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>
@@ -3572,6 +3575,7 @@ export const layer = Layer.unwrap(
     const cabinet = yield* CabinetService.CabinetService;
     const cabinetIngest = yield* CabinetIngest.CabinetIngest;
     const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
+    const teamLedger = yield* TeamLedger.TeamLedger;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -3670,6 +3674,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(CabinetService.CabinetService, cabinet)),
               Layer.provide(Layer.succeed(CabinetIngest.CabinetIngest, cabinetIngest)),
               Layer.provide(Layer.succeed(TeamHandoffService.TeamHandoffService, teamHandoffs)),
+              Layer.provide(Layer.succeed(TeamLedger.TeamLedger, teamLedger)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

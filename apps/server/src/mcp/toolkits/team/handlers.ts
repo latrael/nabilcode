@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as TeamHandoffService from "../../../team/TeamHandoffService.ts";
+import * as TeamLedger from "../../../team/TeamLedger.ts";
 import * as TeamService from "../../../team/TeamService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -13,6 +14,12 @@ export const layer = McpToolAccess.toLayer(TeamToolkit, {
       return yield* team.roster.pipe(
         Effect.catchTags({ ServerSettingsError: () => Effect.fail(unavailable()) }),
       );
+    }),
+  ),
+  t3_team_ledger: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const ledger = yield* TeamLedger.TeamLedger;
+      return yield* ledger.ledger.pipe(Effect.mapError(() => unavailable()));
     }),
   ),
   t3_team_assign: McpToolAccess.actsAsCaller((input) =>
