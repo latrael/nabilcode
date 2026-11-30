@@ -23,9 +23,10 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as VoiceNoteTranscriber from "../speech/VoiceNoteTranscriber.ts";
 import * as TelegramApi from "./TelegramApi.ts";
 import * as TelegramBridge from "./TelegramBridge.ts";
-import { LINK_REJECTED, REQUEST_EXPIRED } from "./telegramUpdates.ts";
+import { LINK_REJECTED, REQUEST_EXPIRED, VOICE_UNAVAILABLE } from "./telegramUpdates.ts";
 
 const TOKEN = "123456:SECRET-TOKEN";
 const OWNER = 7;
@@ -48,7 +49,20 @@ const text = (updateId: number, from: number, body: string) => ({
   },
 });
 
-/** A bot API whose getUpdates long-polls on `updates`, so a test hands it each batch. */
+const voice = (updateId: number, fileId: string) => ({
+  update_id: updateId,
+  message: {
+    message_id: updateId,
+    chat: { id: OWNER, type: "private" },
+    from: { id: OWNER },
+    voice: { file_id: fileId, duration: 4 },
+  },
+});
+
+/**
+ * A bot API whose getUpdates long-polls on `updates`, so a test hands it each batch.
+ * A downloaded file's bytes are its id.
+ */
 const makeTelegram = Effect.fn("test.makeTelegram")(function* (
   fails: (method: string) => boolean = () => false,
 ) {
@@ -78,6 +92,13 @@ const makeTelegram = Effect.fn("test.makeTelegram")(function* (
       (waiter) => Deferred.succeed(waiter.done, undefined),
       { discard: true },
     );
+    if (request.url.includes("/file/bot")) {
+      return settle.pipe(
+        Effect.as(
+          HttpClientResponse.fromWeb(request, new Response(new TextEncoder().encode(method))),
+        ),
+      );
+    }
     if (fails(method)) {
       return settle.pipe(
         Effect.andThen(
@@ -92,7 +113,13 @@ const makeTelegram = Effect.fn("test.makeTelegram")(function* (
     const result: Effect.Effect<unknown> =
       method === "getUpdates"
         ? Queue.take(updates)
-        : Effect.succeed(method === "getMe" ? { id: 42 } : true);
+        : Effect.succeed(
+            method === "getMe"
+              ? { id: 42 }
+              : method === "getFile"
+                ? { file_path: `voice/${String(body.file_id)}` }
+                : true,
+          );
     return settle.pipe(
       Effect.andThen(result),
       Effect.map((value) =>
@@ -189,6 +216,16 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
         listShells: () => Effect.succeed([{ id: PROJECT, title: "nabilcode" }] as never),
       }),
     ),
+    Layer.provide(
+      Layer.mock(VoiceNoteTranscriber.VoiceNoteTranscriber)({
+        transcribeOggOpus: (ogg) => {
+          const fileId = new TextDecoder().decode(ogg);
+          return fileId === "unset"
+            ? Effect.fail(new VoiceNoteTranscriber.VoiceInputUnavailableError())
+            : Effect.succeed(` heard ${fileId} `);
+        },
+      }),
+    ),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, telegram.client)),
   );
   return { telegram, events, sends, dispatched, layer };
@@ -267,6 +304,55 @@ it.effect("forwards text to the thread once, with ids that make a redelivery a n
       assert.isUndefined(sends[0]?.modelSelection);
       assert.equal(telegram.count("sendChatAction")(telegram.calls), 1);
     }).pipe(Effect.provide(layer), Effect.scoped);
+  }),
+);
+
+it.effect("transcribes a voice note, shows what it heard, and forwards it like text", () =>
+  Effect.gen(function* () {
+    const { telegram, sends, layer } = yield* makeHarness({});
+    yield* Effect.gen(function* () {
+      yield* startBridge;
+      yield* Queue.offer(telegram.updates, [voice(200, "unset"), voice(201, "note-1")]);
+      yield* telegram.waitFor((calls) => telegram.count("sendMessage")(calls) === 2);
+      assert.deepEqual(sentTexts(telegram.calls), [
+        { chat_id: "7", text: VOICE_UNAVAILABLE },
+        { chat_id: "7", text: "🎙 heard note-1" },
+      ]);
+      yield* telegram.waitFor((calls) => telegram.count("sendChatAction")(calls) === 3);
+      assert.equal(sends.length, 1);
+      assert.deepInclude(sends[0], {
+        commandId: CommandId.make("telegram:42:201"),
+        messageId: MessageId.make("telegram:42:201"),
+        text: "heard note-1",
+        creationSource: "telegram",
+      });
+    }).pipe(Effect.provide(layer), Effect.scoped);
+  }),
+);
+
+it.effect("notifies every linked account, and refuses while Telegram is off", () =>
+  Effect.gen(function* () {
+    const linked = yield* makeHarness({ telegram: { allowedUserIds: ["7", "8"] } });
+    yield* Effect.gen(function* () {
+      yield* startBridge;
+      // The bot polls once it is connected, which is when it can send.
+      yield* linked.telegram.waitFor((calls) => linked.telegram.count("getUpdates")(calls) === 1);
+      const bridge = yield* TelegramBridge.TelegramBridge;
+      yield* bridge.notify("The build finished.");
+      assert.deepEqual(sentTexts(linked.telegram.calls), [
+        { chat_id: "7", text: "The build finished." },
+        { chat_id: "8", text: "The build finished." },
+      ]);
+    }).pipe(Effect.provide(linked.layer), Effect.scoped);
+
+    const off = yield* makeHarness({ telegram: { enabled: false } });
+    const error = yield* Effect.gen(function* () {
+      yield* startBridge;
+      const bridge = yield* TelegramBridge.TelegramBridge;
+      return yield* Effect.flip(bridge.notify("The build finished."));
+    }).pipe(Effect.provide(off.layer), Effect.scoped);
+    assert.equal(error.reason, "off");
+    assert.deepEqual(sentTexts(off.telegram.calls), []);
   }),
 );
 

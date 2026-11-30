@@ -8,6 +8,9 @@ const API_ORIGIN = "https://api.telegram.org";
 const LONG_POLL_SECONDS = 25;
 const REQUEST_TIMEOUT = Duration.seconds(15);
 const POLL_TIMEOUT = Duration.seconds(LONG_POLL_SECONDS + 10);
+const DOWNLOAD_TIMEOUT = Duration.seconds(60);
+/** The most a bot may download from Telegram. */
+const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 
 const TelegramUser = Schema.Struct({ id: Schema.Number });
 
@@ -16,7 +19,7 @@ const TelegramMessage = Schema.Struct({
   chat: Schema.Struct({ id: Schema.Number, type: Schema.String }),
   from: Schema.optionalKey(TelegramUser),
   text: Schema.optionalKey(Schema.String),
-  voice: Schema.optionalKey(Schema.Unknown),
+  voice: Schema.optionalKey(Schema.Struct({ file_id: Schema.String, duration: Schema.Number })),
   audio: Schema.optionalKey(Schema.Unknown),
 });
 
@@ -45,6 +48,9 @@ const decodeUpdateIds = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ update_id: Schema.Number })),
 );
 const decodeUpdate = Schema.decodeUnknownOption(TelegramUpdate);
+const decodeFile = Schema.decodeUnknownEffect(
+  Schema.Struct({ file_path: Schema.optionalKey(Schema.String) }),
+);
 
 // Never carries the request or its URL: the bot token is part of the path.
 export class TelegramApiError extends Schema.TaggedError<TelegramApiError>()("TelegramApiError", {
@@ -90,27 +96,31 @@ export interface TelegramApi {
     readonly text?: string;
   }) => Effect.Effect<void, TelegramApiError>;
   readonly sendChatAction: (chatId: string) => Effect.Effect<void, TelegramApiError>;
+  /** A file a message carries, such as a voice note, by its `file_id`. */
+  readonly downloadFile: (fileId: string) => Effect.Effect<Uint8Array, TelegramApiError>;
 }
 
 export const make = Effect.fn("TelegramApi.make")(function* (token: string) {
   const http = yield* HttpClient.HttpClient;
 
+  const execute = (request: HttpClientRequest.HttpClientRequest, method: string) =>
+    http.execute(request).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      // Spans and propagated headers would carry the URL, and the URL carries the token.
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.mapError(() => new TelegramApiError({ method })),
+    );
+
   const call = Effect.fn("TelegramApi.call")(
     function* (method: string, body: object) {
       yield* Effect.annotateCurrentSpan("telegram.method", method);
-      const response = yield* http
-        .execute(
-          HttpClientRequest.post(`${API_ORIGIN}/bot${token}/${method}`).pipe(
-            HttpClientRequest.bodyJsonUnsafe(body),
-          ),
-        )
-        .pipe(
-          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-          // Spans and propagated headers would carry the URL, and the URL carries the token.
-          Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-          Effect.mapError(() => new TelegramApiError({ method })),
-        );
+      const response = yield* execute(
+        HttpClientRequest.post(`${API_ORIGIN}/bot${token}/${method}`).pipe(
+          HttpClientRequest.bodyJsonUnsafe(body),
+        ),
+        method,
+      );
       const envelope = yield* readEnvelope(response).pipe(
         Effect.mapError(() => new TelegramApiError({ method, status: response.status })),
       );
@@ -130,6 +140,35 @@ export const make = Effect.fn("TelegramApi.make")(function* (token: string) {
           orElse: () => Effect.fail(new TelegramApiError({ method })),
         }),
       ),
+  );
+
+  const download = Effect.fn("TelegramApi.downloadFile")(
+    function* (fileId: string) {
+      const file = yield* call("getFile", { file_id: fileId }).pipe(
+        Effect.flatMap((result) =>
+          decodeFile(result).pipe(
+            Effect.mapError(() => new TelegramApiError({ method: "getFile", status: 200 })),
+          ),
+        ),
+      );
+      if (file.file_path === undefined) {
+        return yield* new TelegramApiError({ method: "getFile", status: 200 });
+      }
+      const response = yield* execute(
+        HttpClientRequest.get(`${API_ORIGIN}/file/bot${token}/${file.file_path}`),
+        "downloadFile",
+      );
+      const failed = () =>
+        new TelegramApiError({ method: "downloadFile", status: response.status });
+      if (response.status !== 200) return yield* failed();
+      const bytes = yield* response.arrayBuffer.pipe(Effect.mapError(failed));
+      if (bytes.byteLength > MAX_DOWNLOAD_BYTES) return yield* failed();
+      return new Uint8Array(bytes);
+    },
+    Effect.timeoutOrElse({
+      duration: DOWNLOAD_TIMEOUT,
+      orElse: () => Effect.fail(new TelegramApiError({ method: "downloadFile" })),
+    }),
   );
 
   return {
@@ -181,5 +220,6 @@ export const make = Effect.fn("TelegramApi.make")(function* (token: string) {
       }).pipe(Effect.asVoid),
     sendChatAction: (chatId) =>
       call("sendChatAction", { chat_id: chatId, action: "typing" }).pipe(Effect.asVoid),
+    downloadFile: download,
   } satisfies TelegramApi;
 });
