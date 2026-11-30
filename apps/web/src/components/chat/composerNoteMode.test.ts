@@ -1,7 +1,7 @@
 import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveLastAgentSelection } from "./composerNoteMode";
+import { foldGroupTurns, GROUP_TURN_TEXT, resolveLastAgentSelection } from "./composerNoteMode";
 
 const claude: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -24,5 +24,24 @@ describe("resolveLastAgentSelection", () => {
     expect(
       resolveLastAgentSelection({ noteMode: false, isRoutable: () => true, ...override }),
     ).toEqual(expected);
+  });
+});
+
+describe("foldGroupTurns", () => {
+  it("shows a group message once, counting the agents queued behind it", () => {
+    const folded = foldGroupTurns([
+      { text: "@all plan it" },
+      { text: GROUP_TURN_TEXT },
+      { text: GROUP_TURN_TEXT },
+      { text: "something else" },
+    ]);
+    expect(folded.map((item) => [item.text, item.followers])).toEqual([
+      ["@all plan it", 2],
+      ["something else", 0],
+    ]);
+  });
+
+  it("keeps a group turn whose first message already ran", () => {
+    expect(foldGroupTurns([{ text: GROUP_TURN_TEXT }]).map((item) => item.followers)).toEqual([0]);
   });
 });
