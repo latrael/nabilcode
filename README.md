@@ -1,6 +1,6 @@
 <h1 align="center">nabilcode</h1>
 
-<p align="center">A desktop harness for coding agents: Slack-style channels for talking to them, a board for your docs, and memory wired into <a href="https://github.com/latrael/cabinet">Cabinet</a>.</p>
+<p align="center">A desktop harness for your AI agents: Slack-style channels and group chats, a board for your docs, a team that knows its usage limits, Telegram on your phone, and memory wired into <a href="https://github.com/latrael/cabinet">Cabinet</a>.</p>
 
 <p align="center">
   <img src="./docs/screenshots/board.png" width="100%" alt="nabilcode board: the #clamp-helper channel as the main card with a note, an agent turn, and a later note in posting order, the README and a decisions note open as Markdown cards beside it, and the composer showing the Note toggle and Replying to the last agent" />
@@ -17,6 +17,7 @@ It is forked from [T3 Code](https://github.com/pingdotgg/t3code) and reduced to 
 - **`#channels` per project.** Each project in the sidebar holds its channels. **General** channels sit outside any project for everything else.
 - **Notes by default, agents on `@`.** Type a message and it posts as a note. No model needs to be picked first. `@claude`, `@codex`, `@gemini` (or `@antigravity`), `@grok`, or `@kiro` runs that agent with the channel as context. You can also pick a specific model from the `@` menu. Every reply shows which agent wrote it.
 - **Keep talking to the last agent.** Once you've `@`'d an agent, plain messages go to that agent with the same model and effort. The composer says who you're replying to. Press **Note** to write notes again, and press it again to go back.
+- **Group chats.** `@claude @codex review this` asks both, one after the other, and each sees the earlier answers. `@all` asks every agent you're signed in to. The message shows once, and the queue says how many agents are still to answer.
 - **Effort per mention.** When you `@` a model, its reasoning control (Low to Max, plus Fast where the model supports it) appears in the composer for that message.
 - **Notes stay in order.** Notes and agent turns appear in the order you posted them.
 - **Clean out a channel.** **Clean out** clears the history and ends the agent session but keeps the channel, so you can start fresh without making a new one.
@@ -31,11 +32,27 @@ It is forked from [T3 Code](https://github.com/pingdotgg/t3code) and reduced to 
 
 - **A bento board per project.** Pick Focus, Split, Bento (8+4), or 2×2. Drag cards between slots and drag an edge to resize; widths snap to a 12-column grid. Each project keeps its own layout.
 - **Thread cards.** The live channel is the main card. Open other channels beside it, then click **Focus** to swap one into the main card.
+- **Across projects.** **Add card** can open a channel from another project, and **Split across projects** (also in the command palette) fills a 2×2 board with the latest channel from your most active projects. Cards from another project show its name and send to it.
 - **Notes, documents, and diffs as cards.** In the Files drawer, open Markdown, PDFs, and HTML pages from the repo, or notes and PDFs from Cabinet. PDF and HTML previews are read-only, and HTML pages can load relative assets in their folder and subfolders. Use **Open document…** in the command palette to search your home folder or paste a path. Diff cards show a thread's full diff.
 - **Links in chat open on the board.** Clicking a Markdown, PDF, or HTML link in a message opens it as a card. The board moves from Focus to Split to Bento as you open more, and back again as you close them.
 - **Edit Markdown in place.** Click **Edit** on a note card and write in its formatting (**Rich**) or as raw Markdown (**Text**). Press ⌘S to save back to Cabinet or the repo. If the note changed in Cabinet while you were editing, you choose whether to reload or overwrite.
 - **Quote from PDFs.** Select text and choose **Cite to thread** to attach it to your next message, or **Save quote to Cabinet** to keep it.
 - **Terminals in the sidebar.** A project's **New terminal** button opens a shell in its root or in one of its worktrees. Each terminal has its own row, so you can leave it and come back. The shell keeps running while you're away.
+
+### Dashboard and notifications
+
+- **Every project at a glance.** **Dashboard** in the top bar (or ⌘K) shows a card per project: what's running, what needs you, when it was last active, and its latest channels, busiest first. A strip at the top shows the newest finished or running task.
+- **Follow finished tasks.** Turn it on from the dashboard or ⌘K, and the app opens each channel as it finishes. It waits while you're typing or have a dialog open.
+- **macOS banners.** A finished, failed, or waiting channel raises a system banner even with the app in front, unless you're looking at it. If banners are off, an in-app toast appears instead.
+- **Pinned chats as cards.** Pinned channels sit at the top of the sidebar as a grid of cards. **Hide project** in a project's menu archives it, with Undo. Bring it back from **Settings → Projects**.
+
+### Telegram
+
+- **Your agents on your phone.** Connect a bot in **Settings → Telegram**, link your account with a one-time code, and send `/threads` to pick the channel it talks to. Messages go to that channel's agent, and the reply comes back to the chat.
+- **Approve from anywhere.** When an agent asks for approval or a quick choice, it arrives as buttons you tap.
+- **Voice notes.** Send a voice note and the computer running nabilcode transcribes it with its local voice model, so the audio never leaves it. The bot shows what it heard before passing it on.
+- **Agents can message you.** Agents get a tool to send you a short Telegram message when a long task finishes or something needs you.
+- Only linked accounts can use the bot. It runs on the computer hosting nabilcode, so it goes quiet while that computer sleeps. See [docs/user/telegram.md](./docs/user/telegram.md).
 
 ### Cabinet
 
@@ -51,6 +68,8 @@ It is forked from [T3 Code](https://github.com/pingdotgg/t3code) and reduced to 
 ### Agents and usage
 
 - **Your subscriptions.** nabilcode drives the agents you are already signed in to. It does not resell tokens.
+- **Agents know their limits.** Each turn starts with a one-line note of how much of its usage window the agent has left. Agents can also check every provider's remaining usage with a tool before handing off work.
+- **A team roster.** **Settings → Team** sets up a Lead, Builder, Research, and Runner, each with a fallback chain (for example Codex, then Gemini). A member past 85% of a usage window is skipped unless you pick it directly. **Add suggested team** fills in a starting roster. Handing work between members is next. See [docs/user/team.md](./docs/user/team.md).
 - **Limits at a glance.** **Usage → Limits** shows session and weekly quota, with reset times, for Codex, Claude, and Antigravity. Antigravity's limits come from the `agy` CLI's own sign-in in your system keychain, so macOS asks for permission the first time.
 - **Antigravity subagents.** Antigravity's subagent activity streams into the channel, nested under the step that started it.
 - **Bring your history.** The Welcome page imports Claude Code and Codex history, and Antigravity conversations started in Zed. Imported Antigravity threads continue with their full context.
@@ -60,7 +79,21 @@ It is forked from [T3 Code](https://github.com/pingdotgg/t3code) and reduced to 
   <img src="./docs/screenshots/usage.png" width="80%" alt="Usage, Limits tab with session and weekly quota bars and reset times for Codex and Claude" />
 </p>
 
-## Run it
+## Install the Mac app
+
+Build it on your Mac and drag it to Applications:
+
+```bash
+vp run dist:desktop:dmg:arm64
+```
+
+The DMG lands in `release/`. Because it is built on your machine, macOS opens it without a Gatekeeper prompt. To update, `git pull` and build again.
+
+You can also build it on GitHub: run the **Mac app** workflow under Actions, or push a `v*` tag to attach the DMG to a release. A downloaded build is unsigned, so open it the first time with right-click → **Open**. See [docs/operations/release.md](./docs/operations/release.md).
+
+The installed app keeps its data in `~/.t3/userdata`, separate from the dev app's `~/.t3/dev`. To bring your projects and channels over, quit the dev app and copy the folder before the installed app's first launch: `cp -R ~/.t3/dev ~/.t3/userdata`.
+
+## Run it from source
 
 ### 1. Install the toolchain
 
