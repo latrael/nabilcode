@@ -131,6 +131,11 @@ current model's limits without leaving the conversation. The result opens above 
 closes when you dismiss it or send your next message. It uses the same snapshot as **Usage → Limits**, so it does not run the agent or refresh
 anything. The command is offered only for providers that appear under **Usage → Limits**.
 
+Agents see their own limits too. Each turn starts with one line on how much of each window their
+provider account has used and when it resets. An agent can call `t3_usage_read` to see every
+enabled provider's limits, for example to hand work to one with room left. A provider that reports
+no limits gets no line, and the tool shows it as unknown.
+
 To keep them in view on web and desktop, turn on **Usage limits** in **Settings → Appearance → Thread details**, or right-click the thread details card.
 The bottom of the thread details card then shows how much is left in each limit window of the
 current provider account. Some windows, such as a weekly Opus limit, count only one model. Hover a

@@ -7586,7 +7586,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               nativeThreadId: threadId,
-              codexInput,
+              // A separate item, since a changed additionalContext makes Codex resend all of it.
+              codexInput:
+                turnInput.usageNote === undefined
+                  ? codexInput
+                  : [...codexInput, { type: "text", text: turnInput.usageNote }],
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,

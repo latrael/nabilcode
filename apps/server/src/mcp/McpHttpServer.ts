@@ -53,6 +53,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import { UsageToolkit } from "./toolkits/usage/tools.ts";
+import * as UsageHandlers from "./toolkits/usage/handlers.ts";
 import { CabinetToolkit } from "./toolkits/cabinet/tools.ts";
 import * as CabinetHandlers from "./toolkits/cabinet/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1245,6 +1247,8 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const layerUsageToolkit = toolkitRegistration(UsageToolkit, UsageHandlers.layer);
+
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
 const layerCabinetToolkit = toolkitRegistration(CabinetToolkit, CabinetHandlers.layer);
@@ -1299,6 +1303,7 @@ export const layerTools = Layer.mergeAll(
   layerCabinetToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
+  layerUsageToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,

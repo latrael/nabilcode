@@ -8562,6 +8562,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (sendRuntimeInstructions) {
             prompt.push({ type: "text", text: runtimeInstructions });
           }
+          if (turnInput.usageNote !== undefined && !isNativeSlashCommand) {
+            prompt.push({ type: "text", text: turnInput.usageNote });
+          }
           return {
             prompt,
             instructionState: text === messageText ? undefined : instructionState,
