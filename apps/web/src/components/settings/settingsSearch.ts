@@ -38,6 +38,7 @@ export type SettingsPath =
   | "/settings/secrets"
   | "/settings/cabinet"
   | "/settings/telegram"
+  | "/settings/team"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -114,6 +115,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/secrets": msg("Secrets"),
   "/settings/cabinet": msg("Cabinet"),
   "/settings/telegram": msg("Telegram"),
+  "/settings/team": msg("Team"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -147,6 +149,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       "/settings/threads",
       "/settings/browser",
       "/settings/scheduled-tasks",
+      "/settings/team",
     ],
   },
   {
@@ -232,6 +235,22 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "team-members",
+    title: "Team members",
+    to: "/settings/team",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["roster lead builder research runner agents fallback chain handoff"],
+  },
+  {
+    id: "team-reserve",
+    title: "Team usage reserve",
+    to: "/settings/team",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["limit percent threshold fallback usage 85"],
+  },
   {
     id: "cabinet-enabled",
     title: "Cabinet",
@@ -1443,6 +1462,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/cabinet": "environment-defaults",
   "/settings/telegram": "environment-defaults",
+  "/settings/team": "environment-defaults",
   "/settings/scheduled-tasks": null,
   "/settings/maintenance": null,
   "/settings/labs": null,

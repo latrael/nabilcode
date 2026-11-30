@@ -123,6 +123,7 @@ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.t
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
+import * as TeamService from "./team/TeamService.ts";
 import * as UsageAwareness from "./usage/UsageAwareness.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -737,8 +738,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerOrchestrationApplication),
   // Provider sessions read it to give agents Cabinet's MCP tools and first-turn priming.
   Layer.provideMerge(CabinetAgentContext.layer.pipe(Layer.provide(CabinetService.layer))),
-  // Turns tell each agent its own usage, and the usage MCP tool lists every instance's.
-  Layer.provideMerge(UsageAwareness.layer),
+  // Turns tell each agent its own usage, and the usage MCP tool lists every instance's. The team
+  // roster tool reads members and their targets through the team service.
+  Layer.provideMerge(TeamService.layer.pipe(Layer.provideMerge(UsageAwareness.layer))),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
   Layer.provideMerge(SecretCheck.layer),

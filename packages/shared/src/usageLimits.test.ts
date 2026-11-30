@@ -26,6 +26,7 @@ import {
   paceRemainingPercent,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
+  selectTeamTarget,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -219,6 +220,94 @@ describe("usage awareness", () => {
     expect(hasUsageLeft(spent, "sonnet", now)).toBe(true);
     expect(hasUsageLeft(spent, "opus", now)).toBe(false);
     expect(hasUsageLeft(spent, "opus", Date.parse("2026-09-07T00:00:00.000Z"))).toBe(true);
+  });
+});
+
+describe("team target selection", () => {
+  const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+  const agy = { instanceId: ProviderInstanceId.make("agy"), model: "gemini-4-neon" };
+  const chain = { chain: [codex, agy] as const };
+  const spent = (usedPercent: number, resetsAt: string = window.resetsAt) =>
+    provider({
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [{ ...window, usedPercent, resetsAt }],
+      },
+    });
+  const antigravity = (overrides: Partial<ServerProvider> = {}) =>
+    provider({
+      instanceId: agy.instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+      ...overrides,
+    });
+
+  it.each([
+    ["below the reserve", 84, 85, { type: "selected", selection: codex }],
+    ["at the reserve", 85, 85, { type: "selected", selection: agy, fellBackFrom: codex }],
+    ["at the reserve when the user picks", 85, 100, { type: "selected", selection: codex }],
+    [
+      "exhausted when the user picks",
+      100,
+      100,
+      { type: "selected", selection: agy, fellBackFrom: codex },
+    ],
+  ] as const)("%s", (_name, usedPercent, thresholdPercent, expected) => {
+    expect(
+      selectTeamTarget(chain, [spent(usedPercent), antigravity()], now, { thresholdPercent }),
+    ).toEqual(expected);
+  });
+
+  it("keeps targets with unknown limits eligible", () => {
+    expect(selectTeamTarget(chain, [provider({})], now, { thresholdPercent: 85 })).toEqual({
+      type: "selected",
+      selection: codex,
+    });
+  });
+
+  it("uses a target again once its window has reset", () => {
+    const providers = [spent(100), antigravity()];
+    const later = Date.parse("2026-09-03T14:00:01.000Z");
+    expect(selectTeamTarget(chain, providers, later, { thresholdPercent: 85 })).toEqual({
+      type: "selected",
+      selection: codex,
+    });
+  });
+
+  it.each([
+    ["disabled", { enabled: false }],
+    ["not installed", { installed: false }],
+    ["signed out", { auth: { status: "unauthenticated" as const } }],
+  ])("skips a %s provider", (_name, overrides) => {
+    expect(
+      selectTeamTarget(chain, [provider(overrides), antigravity()], now, { thresholdPercent: 85 }),
+    ).toEqual({ type: "selected", selection: agy, fellBackFrom: codex });
+  });
+
+  it("skips a provider missing from the snapshot", () => {
+    expect(selectTeamTarget(chain, [antigravity()], now, { thresholdPercent: 85 })).toEqual({
+      type: "selected",
+      selection: agy,
+      fellBackFrom: codex,
+    });
+  });
+
+  it("reports the earliest reset when every target is out", () => {
+    const providers = [
+      spent(90, "2026-09-03T15:00:00.000Z"),
+      antigravity({
+        usageLimits: {
+          checkedAt: "2026-09-03T11:00:00.000Z",
+          windows: [{ ...window, usedPercent: 99, resetsAt: "2026-09-03T13:00:00.000Z" }],
+        },
+      }),
+    ];
+    expect(selectTeamTarget(chain, providers, now, { thresholdPercent: 85 })).toEqual({
+      type: "unavailable",
+      nextResetAt: "2026-09-03T13:00:00.000Z",
+    });
+    expect(selectTeamTarget(chain, [], now, { thresholdPercent: 85 })).toEqual({
+      type: "unavailable",
+    });
   });
 });
 
