@@ -1372,6 +1372,20 @@ export const CabinetSettings = Schema.Struct({
 });
 export type CabinetSettings = typeof CabinetSettings.Type;
 
+export const TelegramSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botToken: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Telegram user ids the bot answers; a user joins by sending `/link <linkCode>`. */
+  allowedUserIds: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Single use: the bot clears it once someone links with it. */
+  linkCode: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The thread Telegram messages go to; empty until one is picked with `/threads`. */
+  threadId: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+export type TelegramSettings = typeof TelegramSettings.Type;
+
 export type CabinetAgentToolsOffReason = "disabled" | "no-agent-token" | "offline";
 
 /** Why agents get no Cabinet MCP tools, or null when they do. */
@@ -1429,6 +1443,17 @@ export const ServerSettings = Schema.Struct({
         mcpTransport: "http" as const,
         agentToken: "",
         cliCommand: "cabinet",
+      }),
+    ),
+  ),
+  telegram: TelegramSettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        enabled: false,
+        botToken: "",
+        allowedUserIds: [],
+        linkCode: "",
+        threadId: "",
       }),
     ),
   ),
@@ -1891,6 +1916,15 @@ export const ServerSettingsPatch = Schema.Struct({
       mcpTransport: Schema.optionalKey(CabinetMcpTransport),
       agentToken: Schema.optionalKey(SettingsSecretValue),
       cliCommand: Schema.optionalKey(TrimmedString),
+    }),
+  ),
+  telegram: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      botToken: Schema.optionalKey(SettingsSecretValue),
+      allowedUserIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+      linkCode: Schema.optionalKey(TrimmedString),
+      threadId: Schema.optionalKey(TrimmedString),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

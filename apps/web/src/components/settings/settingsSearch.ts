@@ -37,6 +37,7 @@ export type SettingsPath =
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/cabinet"
+  | "/settings/telegram"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -112,6 +113,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
   "/settings/cabinet": msg("Cabinet"),
+  "/settings/telegram": msg("Telegram"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -157,6 +159,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       "/settings/connections",
       "/settings/access",
       "/settings/cabinet",
+      "/settings/telegram",
       ...(isSecretsFeatureEnabled ? (["/settings/secrets"] as const) : []),
     ],
   },
@@ -276,6 +279,46 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     environmentOnly: true,
     searchTerms: ["mcp stdio agents executable path command"],
+  },
+  {
+    id: "telegram-enabled",
+    title: "Telegram",
+    to: "/settings/telegram",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["chat bot messages phone remote enable"],
+  },
+  {
+    id: "telegram-token",
+    title: "Telegram bot token",
+    to: "/settings/telegram",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["botfather api key secret credential"],
+  },
+  {
+    id: "telegram-link",
+    title: "Link Telegram account",
+    to: "/settings/telegram",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["link code pair connect user"],
+  },
+  {
+    id: "telegram-linked-accounts",
+    title: "Linked Telegram accounts",
+    to: "/settings/telegram",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["allowed users remove unlink access"],
+  },
+  {
+    id: "telegram-chat",
+    title: "Telegram chat",
+    to: "/settings/telegram",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["thread threads unlink conversation"],
   },
   {
     id: "storage-worktree-keep-when",
@@ -1399,6 +1442,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/cabinet": "environment-defaults",
+  "/settings/telegram": "environment-defaults",
   "/settings/scheduled-tasks": null,
   "/settings/maintenance": null,
   "/settings/labs": null,

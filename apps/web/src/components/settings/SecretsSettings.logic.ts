@@ -20,6 +20,7 @@ type SecretUseSettings = Pick<
   | "textGenerators"
   | "cloudSpeechCredentials"
   | "cabinet"
+  | "telegram"
 >;
 
 interface SecretProviderUse {
@@ -106,6 +107,10 @@ export function secretProviderUses(
     }),
     ...(isSecretReference(settings.cabinet.token) && settings.cabinet.token.provider === providerId
       ? [{ id: "cabinet:token", label: "Cabinet · Token" }]
+      : []),
+    ...(isSecretReference(settings.telegram.botToken) &&
+    settings.telegram.botToken.provider === providerId
+      ? [{ id: "telegram:botToken", label: "Telegram · Bot token" }]
       : []),
   ];
 }

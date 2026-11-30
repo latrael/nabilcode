@@ -7629,7 +7629,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sentByUserFromClient =
       command.steerFollowUpOfRunId === undefined &&
       command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
+      (command.creationSource === "web" ||
+        command.creationSource === "mobile" ||
+        command.creationSource === "telegram") &&
       command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved

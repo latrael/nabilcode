@@ -7,6 +7,7 @@ import {
   type ProviderInstanceConfig,
   type ServerSettings,
   type SettingsSecretValue,
+  TelegramSettings,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   isSecretReference,
@@ -36,6 +37,7 @@ const providerSecretFields = new Map([
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const cabinetSecretFields = secretSettingsFields(CabinetSettings);
+const telegramSecretFields = secretSettingsFields(TelegramSettings);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
@@ -217,6 +219,11 @@ function mapSecretFieldGroups(
       cabinetSecretFields,
       (field) => `cabinet-${field}`,
     ) as ServerSettings["cabinet"],
+    telegram: mapFields(
+      settings.telegram,
+      telegramSecretFields,
+      () => "telegram-bot-token",
+    ) as ServerSettings["telegram"],
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,

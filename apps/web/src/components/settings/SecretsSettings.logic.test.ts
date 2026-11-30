@@ -30,6 +30,7 @@ const settings = Schema.decodeSync(ServerSettings)({
   },
   cloudSpeechCredentials: { openai: personal("op://voice"), xai: "" },
   cabinet: { token: personal("op://cabinet") },
+  telegram: { botToken: work },
 });
 
 it.each([
@@ -44,7 +45,7 @@ it.each([
       "Cabinet · Token",
     ],
   ],
-  ["work", ["Antigravity Work · OTHER_TOKEN", "GitHub · ghe.acme.test"]],
+  ["work", ["Antigravity Work · OTHER_TOKEN", "GitHub · ghe.acme.test", "Telegram · Bot token"]],
   ["unused", []],
 ])("lists what reads from secret provider %s", (providerId, uses) => {
   expect(secretProviderUses(settings, providerId).map((use) => use.label)).toEqual(uses);
