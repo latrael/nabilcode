@@ -124,6 +124,8 @@ it.each([
   ["merge", "Could not merge back"],
   ["disconnect", "Could not disconnect agent session"],
 ])("clears the previous %s error after a successful retry", async (action, title) => {
+  // At the default phone-width viewport the error toast covers the action button.
+  await page.viewport(1400, 900);
   setup();
   await using screen = await render(
     <ToastProvider timeout={0}>

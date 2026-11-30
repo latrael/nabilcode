@@ -310,7 +310,7 @@ describe("MessagesTimeline work rows", () => {
       <MessagesTimeline
         {...props}
         timelineEntries={[
-          ...Array.from({ length: 12 }, (_, index) =>
+          ...Array.from({ length: 40 }, (_, index) =>
             message(`Earlier context ${index}`, {}, `context-${index}`),
           ),
           message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
@@ -607,7 +607,11 @@ describe("MessagesTimeline messages", () => {
     const props = baseProps();
     const entries = Array.from({ length: 16 }, (_, index) => [
       message(`Question ${index}`, {}, `user-${index}`),
-      message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+      message(
+        `Answer ${index}\n\n${"More detail.\n\n".repeat(6)}`,
+        { role: "assistant" },
+        `assistant-${index}`,
+      ),
     ]).flat();
     await using screen = await renderTimeline(entries, props);
     const viewport = props.listRef.current!.getScrollableNode()!;
@@ -674,7 +678,11 @@ describe("MessagesTimeline messages", () => {
     const turns = (prefix: string) =>
       Array.from({ length: 16 }, (_, index) => [
         message(`${prefix} question ${index}`, {}, `${prefix}-user-${index}`),
-        message(`${prefix} answer ${index}`, { role: "assistant" }, `${prefix}-assistant-${index}`),
+        message(
+          `${prefix} answer ${index}\n\n${"More detail.\n\n".repeat(6)}`,
+          { role: "assistant" },
+          `${prefix}-assistant-${index}`,
+        ),
       ]).flat();
     const other = "environment-local:thread-minimap-restored";
     rememberTimelinePosition(
@@ -791,9 +799,9 @@ describe("MessagesTimeline messages", () => {
       viewport.dispatchEvent(new Event("scroll"));
       vi.advanceTimersByTime(300);
     });
-    await scroll(300);
+    await scroll(150);
     expect(turnsInDomOrder().filter((turn) => turn > 0 && turn < 100).length).toBeGreaterThan(0);
-    await scroll(-300);
+    await scroll(-150);
 
     await act(() => vi.advanceTimersByTime(300));
     const turns = turnsInDomOrder();
@@ -1224,7 +1232,8 @@ describe("MessagesTimeline citations", () => {
       { onCiteAssistantText: () => true },
     );
     await expect.element(screen.getByText(text)).toHaveStyle({ pointerEvents: "auto" });
-    await userEvent.tripleClick(screen.getByText(text));
+    // The compact row puts the author heading inline with the text, so select one word of it.
+    await userEvent.dblClick(screen.getByText(text), { position: { x: 150, y: 8 } });
     await expect
       .element(page.getByRole("button", { name: "Cite selection in composer" }))
       .toBeVisible();

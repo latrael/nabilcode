@@ -26,9 +26,14 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
   try {
     await NodeFSP.mkdir(NodePath.join(root, "src/lib"), { recursive: true });
     await NodeFSP.writeFile(NodePath.join(root, "package.json"), '{"type":"module"}');
-    for (const file of ["index.html", "src/bootstrap.ts", "src/lib/bootError.ts"]) {
+    for (const file of ["index.html", "src/bootstrap.ts"]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
     }
+    // The real boot error screen pulls in the app's aliases and branding, which this fixture lacks.
+    await NodeFSP.writeFile(
+      NodePath.join(root, "src/lib/bootError.ts"),
+      "export function showBootError(error: unknown) { console.error('boot failed', error); }",
+    );
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",
