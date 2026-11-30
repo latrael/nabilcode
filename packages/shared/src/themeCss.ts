@@ -48,7 +48,6 @@ export const THEME_CSS_HOOKS = [
   { selector: ".messages-timeline-scroll", styles: "chat scroller" },
   { selector: "[data-timeline-row-kind]", styles: 'chat row, such as ="message" or ="work"' },
   { selector: '[data-message-role="user"]', styles: "user message row" },
-  { selector: "[data-user-message-bubble]", styles: "user message bubble" },
   { selector: '[data-message-role="assistant"]', styles: "assistant message row" },
   { selector: ".chat-markdown", styles: "assistant text" },
   { selector: ".chat-markdown-codeblock", styles: "code block" },
