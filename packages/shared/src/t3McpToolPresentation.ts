@@ -59,6 +59,7 @@ export type T3McpToolSummaryAction =
   | "theme-set"
   | "usage-read"
   | "team-roster"
+  | "team-assign"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -350,6 +351,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   t3_usage_read: tool(["Read", "Reading", "Read", "usage limits"], "usage-read"),
   t3_team_roster: tool(["Read", "Reading", "Read", "the team roster"], "team-roster"),
+  t3_team_assign: tool(["Assign", "Assigning", "Assigned", "work to the team"], "team-assign"),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),

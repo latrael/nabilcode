@@ -12,6 +12,8 @@ Telegram runs on the computer hosting T3 Code. It stops while that computer slee
 4. In a private chat with your bot, send that command. Your account appears under **Linked accounts**, and the code is used up. A wrong code also cancels it, so get a new one if you mistype.
 5. Send `/threads` to the bot and pick the thread it should talk to. `/status` shows the current one.
 
+When the bot talks to your [Team thread](team.md#the-team-thread), it sends every answer the Lead gives, including the ones after members finish, not only replies to your Telegram messages.
+
 Only linked accounts can use the bot. Remove an account from **Linked accounts** to cut off its access. **Unlink chat** stops Telegram from reaching the thread until you pick one again.
 
 ## Voice notes

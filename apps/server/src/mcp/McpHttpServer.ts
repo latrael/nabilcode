@@ -57,6 +57,7 @@ import { UsageToolkit } from "./toolkits/usage/tools.ts";
 import * as UsageHandlers from "./toolkits/usage/handlers.ts";
 import { TeamToolkit } from "./toolkits/team/tools.ts";
 import * as TeamHandlers from "./toolkits/team/handlers.ts";
+import * as TeamHandoffService from "../team/TeamHandoffService.ts";
 import { CabinetToolkit } from "./toolkits/cabinet/tools.ts";
 import * as CabinetHandlers from "./toolkits/cabinet/handlers.ts";
 import { TelegramToolkit } from "./toolkits/telegram/tools.ts";
@@ -1253,7 +1254,9 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
 
 const layerUsageToolkit = toolkitRegistration(UsageToolkit, UsageHandlers.layer);
 
-const layerTeamToolkit = toolkitRegistration(TeamToolkit, TeamHandlers.layer);
+const layerTeamToolkit = toolkitRegistration(TeamToolkit, TeamHandlers.layer).pipe(
+  Layer.provide(TeamHandoffService.layer),
+);
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 

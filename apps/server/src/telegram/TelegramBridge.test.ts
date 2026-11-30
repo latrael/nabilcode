@@ -142,7 +142,7 @@ type TelegramOverrides = NonNullable<
 >;
 
 // The test settings service never announces changes, so this one does.
-const layerSettings = (telegram: TelegramOverrides) =>
+const layerSettings = (telegram: TelegramOverrides, teamThreadId = "") =>
   Layer.effect(
     ServerSettings.ServerSettingsService,
     Effect.gen(function* () {
@@ -166,12 +166,14 @@ const layerSettings = (telegram: TelegramOverrides) =>
           threadId: THREAD,
           ...telegram,
         },
+        team: { threadId: teamThreadId },
       }),
     ),
   );
 
 const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
   readonly telegram?: TelegramOverrides;
+  readonly teamThreadId?: string;
   readonly fails?: (method: string) => boolean;
   readonly records?: (filter: unknown) => unknown;
 }) {
@@ -190,7 +192,7 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
     deletedAt: null,
   };
   const layer = TelegramBridge.layer.pipe(
-    Layer.provideMerge(layerSettings(options.telegram ?? {})),
+    Layer.provideMerge(layerSettings(options.telegram ?? {}, options.teamThreadId)),
     Layer.provide(
       Layer.mock(SecretResolver.SecretResolver)({
         read: (references) => Effect.succeed(references.map(() => TOKEN)),
@@ -356,10 +358,10 @@ it.effect("notifies every linked account, and refuses while Telegram is off", ()
   }),
 );
 
-const runUpdated = (runId: string, userMessageId: string) =>
+const runUpdated = (runId: string, userMessageId: string, threadId = THREAD) =>
   ({
     type: "run.updated",
-    threadId: THREAD,
+    threadId,
     payload: { id: runId, status: "completed", userMessageId },
   }) as unknown as OrchestrationV2DomainEvent;
 
@@ -389,6 +391,38 @@ it.effect("sends a Telegram run's final answer, and nothing for a run started in
       yield* Queue.offer(events, runUpdated("run-telegram", "telegram:42:100"));
       yield* telegram.waitFor((calls) => telegram.count("sendMessage")(calls) === 1);
       assert.deepEqual(sentTexts(telegram.calls), [{ chat_id: "7", text: "All fixed." }]);
+    }).pipe(Effect.provide(layer), Effect.scoped);
+  }),
+);
+
+it.effect("mirrors every Lead turn in the Team thread, and nothing from other threads", () =>
+  Effect.gen(function* () {
+    const { telegram, events, layer } = yield* makeHarness({
+      teamThreadId: THREAD,
+      records: (filter) => ({
+        turnItems: [
+          {
+            type: "assistant_message",
+            ordinal: 1,
+            phase: "final_answer",
+            text:
+              (filter as { turnItemRunIds: ReadonlyArray<string> }).turnItemRunIds[0] ===
+              "run-other"
+                ? "Another thread."
+                : "Builder finished the fix.",
+            streaming: false,
+          },
+        ],
+      }),
+    });
+    yield* Effect.gen(function* () {
+      yield* startBridge;
+      yield* Queue.offer(events, runUpdated("run-other", "message-other", ThreadId.make("other")));
+      yield* Queue.offer(events, runUpdated("run-wake", "message:delegated-delivery:wake"));
+      yield* telegram.waitFor((calls) => telegram.count("sendMessage")(calls) === 1);
+      assert.deepEqual(sentTexts(telegram.calls), [
+        { chat_id: "7", text: "Builder finished the fix." },
+      ]);
     }).pipe(Effect.provide(layer), Effect.scoped);
   }),
 );

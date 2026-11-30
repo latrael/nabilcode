@@ -921,6 +921,15 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+/** A task the Team Lead handed to a roster member, and the chain entry it stood in for. */
+export const OrchestrationV2TeamTask = Schema.Struct({
+  memberId: TrimmedNonEmptyString,
+  fallbackFrom: Schema.optional(
+    Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String }),
+  ),
+});
+export type OrchestrationV2TeamTask = typeof OrchestrationV2TeamTask.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -941,6 +950,9 @@ export const OrchestrationV2Subagent = Schema.Struct({
   executedModel: Schema.optional(Schema.String),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
+  /** The child's project when it is not the parent's. */
+  projectId: Schema.optional(ProjectId),
+  team: Schema.optional(OrchestrationV2TeamTask),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
   status: Schema.Literals([
@@ -3574,6 +3586,9 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    /** Runs the child in this project instead of the parent's. */
+    projectId: Schema.optional(ProjectId),
+    team: Schema.optional(OrchestrationV2TeamTask),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

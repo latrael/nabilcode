@@ -5436,3 +5436,135 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       }),
   );
 });
+
+it.layer(layerTest)("team tasks", (it) => {
+  it.effect("a team task runs in another project once, and its result wakes the Lead", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projects = yield* ProjectService.ProjectService;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("team-lead");
+      const runId = RunId.make("team-lead-run");
+      const rootNodeId = NodeId.make("team-lead-root");
+      const memberProjectId = ProjectId.make("team-member-project");
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId: ProjectId.make("team-lead-project"),
+        runId,
+        rootNodeId,
+        taskId: NodeId.make("team-earlier-task"),
+        deliveryState: "acknowledged",
+        completionWake: "always",
+        now,
+      });
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:team-lead-root"),
+            type: "node.updated",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: rootNodeId,
+              threadId,
+              runId,
+              parentNodeId: null,
+              rootNodeId,
+              kind: "root_turn",
+              status: "running",
+              countsForRun: true,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+      yield* projects.create({
+        commandId: CommandId.make("command:team-member-project"),
+        projectId: memberProjectId,
+        title: "Member project",
+        workspaceRoot: "/workspace/team-member-project",
+      });
+      const request = {
+        type: "delegated_task.request" as const,
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        commandId: CommandId.make("team-assign-builder"),
+        parentThreadId: threadId,
+        parentRunId: runId,
+        parentNodeId: rootNodeId,
+        task: "Fix the failing test",
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        completionWake: "always" as const,
+        projectId: memberProjectId,
+        team: {
+          memberId: "builder",
+          fallbackFrom: { instanceId: ProviderInstanceId.make("codex2"), model: "gpt-5.4" },
+        },
+      };
+      yield* orchestrator.dispatch(request);
+      // A retry with the same id replays the receipt instead of starting the work again.
+      yield* orchestrator.dispatch(request);
+      const assigned = (yield* orchestrator.getThreadProjection(threadId)).subagents.filter(
+        (task) => task.team !== undefined,
+      );
+      assert.equal(assigned.length, 1);
+      const task = assigned[0]!;
+      assert.deepEqual(task.team, request.team);
+      assert.equal(task.projectId, memberProjectId);
+      const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+      assert.equal(child.thread.projectId, memberProjectId);
+      assert.isNull(child.thread.worktreePath);
+      assert.equal(child.thread.lineage.parentThreadId, threadId);
+
+      const lead = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* sink.write({
+        events: [
+          {
+            ...runEvent({ threadId, runId, ordinal: 1, status: "completed", now }),
+            payload: { ...lead, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      const childRun = child.runs[0]!;
+      const afterSequence = yield* sink.latestSequence();
+      yield* sink.write({
+        events: [
+          {
+            ...runEvent({
+              threadId: child.thread.id,
+              runId: childRun.id,
+              ordinal: childRun.ordinal,
+              status: "completed",
+              now,
+            }),
+            payload: { ...childRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* sink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "subagent.updated" &&
+            stored.event.payload.id === task.id &&
+            stored.event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      const woken = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNotNull(woken.subagents.find((entry) => entry.id === task.id)?.result);
+      assert.deepEqual(woken.runs[0]?.delegatedCompletion?.delivery?.taskIds, [task.id]);
+    }),
+  );
+});

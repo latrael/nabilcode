@@ -123,6 +123,7 @@ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.t
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
+import * as TeamHandoffService from "./team/TeamHandoffService.ts";
 import * as TeamService from "./team/TeamService.ts";
 import * as UsageAwareness from "./usage/UsageAwareness.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -867,6 +868,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
+  // Team assignments from /mcp and the Team thread from Settings; one instance by memoization.
+  Layer.provide(TeamHandoffService.layer),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.

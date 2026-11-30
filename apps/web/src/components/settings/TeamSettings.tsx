@@ -5,7 +5,11 @@ import {
   type ProviderInstanceId,
   type TeamMember,
   type TeamMemberRole,
+  ThreadId,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
 import {
   TeamMemberRole as TeamMemberRoleSchema,
   type UnifiedSettings,
@@ -14,15 +18,17 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import {
   getDefaultProviderInstanceModel,
   providerInstanceEntriesFor,
 } from "../../providerInstances";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -89,6 +95,26 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const [missing, setMissing] = useState<ReadonlyArray<string>>([]);
+  const navigate = useNavigate();
+  const canCreateThread = useAtomValue(
+    serverEnvironment.createTeamThread.permissionAtom(environmentId),
+  );
+  const createThread = useAtomCommand(serverEnvironment.createTeamThread);
+  const [creating, setCreating] = useState(false);
+  const teamThreadRef =
+    team.threadId === "" ? null : scopeThreadRef(environmentId, ThreadId.make(team.threadId));
+  const teamThread = useThreadShell(teamThreadRef);
+  const openTeamThread = (threadId: string) =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId },
+    });
+  const startTeamThread = async () => {
+    setCreating(true);
+    const result = await createThread({ environmentId, input: {} });
+    setCreating(false);
+    if (result._tag === "Success") openTeamThread(result.value.threadId);
+  };
 
   const saveMembers = (members: ReadonlyArray<TeamMember>) =>
     updateSettings({ team: { members: [...members] } });
@@ -158,6 +184,48 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
               }}
               aria-label="Usage reserve percent"
             />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...searchableSetting("team-thread")}
+          settingKeys={["team"]}
+          description={
+            team.threadId === "" ? (
+              "A General channel where the Lead runs in full access and hands work to members."
+            ) : (
+              <span className="break-all">{teamThread?.title ?? team.threadId}</span>
+            )
+          }
+          control={
+            team.threadId === "" ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={
+                  !canCreateThread ||
+                  creating ||
+                  !team.members.some((member) => member.role === "lead")
+                }
+                onClick={() => void startTeamThread()}
+              >
+                Create Team thread
+              </Button>
+            ) : (
+              <div className="flex gap-2">
+                <Button size="xs" variant="outline" onClick={() => openTeamThread(team.threadId)}>
+                  Open
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canWrite}
+                  onClick={() => updateSettings({ team: { threadId: "" } })}
+                >
+                  Unlink
+                </Button>
+              </div>
+            )
           }
         />
         <SettingsRow

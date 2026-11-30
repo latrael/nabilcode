@@ -179,6 +179,7 @@ describe("command permissions", () => {
     WS_METHODS.serverCheckOtlpEndpoint,
     WS_METHODS.serverCheckSecretSource,
     WS_METHODS.cabinetTestConnection,
+    WS_METHODS.teamCreateThread,
   ])("requires the destination settings grant for %s", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;
