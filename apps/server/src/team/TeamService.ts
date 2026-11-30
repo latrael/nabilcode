@@ -1,9 +1,15 @@
-import { ProviderInstanceId, type ServerSettingsError, TeamMemberRole } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  type ServerSettingsError,
+  TeamMemberRole,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { selectTeamTarget } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -42,11 +48,32 @@ export const TeamRoster = Schema.Struct({
 });
 export type TeamRoster = typeof TeamRoster.Type;
 
+/** First-turn text for the Lead: the roster and how to hand work out. */
+function buildLeadPriming(roster: TeamRoster): string {
+  const lines = roster.members.map((member) => {
+    const target =
+      member.target === undefined
+        ? `no model left${member.nextResetAt === undefined ? "" : ` until ${member.nextResetAt}`}`
+        : `${member.target.instanceId} ${member.target.model}${member.target.fellBackFrom === undefined ? "" : ` (fallback)`}`;
+    const usage = member.windows
+      .map((window) => `${window.label} ${window.usedPercent}%`)
+      .join(", ");
+    return `- ${member.id} (${member.label}, ${member.role}): ${target}${usage === "" ? "" : `; ${usage}`}.${member.instructions === "" ? "" : ` ${member.instructions}`}`;
+  });
+  return [
+    "You are the Team Lead in this thread. Hand work to members with t3_team_assign; each result wakes you when it finishes, so end your turn after assigning. t3_team_roster shows live usage.",
+    "Members:",
+    ...lines,
+  ].join("\n");
+}
+
 export class TeamService extends Context.Service<
   TeamService,
   {
     /** Every member with the target it would get now at the reserve threshold. */
     readonly roster: Effect.Effect<TeamRoster, ServerSettingsError>;
+    /** The Lead's first-turn priming when `threadId` is the Team thread. */
+    readonly priming: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
 >()("t3/team/TeamService") {}
 
@@ -106,7 +133,14 @@ const make = Effect.gen(function* () {
     return { reservePercent: team.reservePercent, members };
   }).pipe(Effect.withSpan("TeamService.roster"));
 
-  return TeamService.of({ roster });
+  const priming = Effect.fn("TeamService.priming")(function* (threadId: ThreadId) {
+    const current = yield* settings.getSettings.pipe(Effect.option);
+    if (Option.isNone(current) || current.value.team.threadId !== threadId) return undefined;
+    const team = yield* roster.pipe(Effect.option);
+    return Option.isNone(team) ? undefined : buildLeadPriming(team.value);
+  });
+
+  return TeamService.of({ roster, priming });
 });
 
 export const layer = Layer.effect(TeamService, make);

@@ -7,7 +7,9 @@ import {
   type ChatAttachment,
   type MessageId,
   type ModelSelection,
+  type NodeId,
   type OrchestrationV2Actor,
+  type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2LinkOrigin,
@@ -230,6 +232,53 @@ export class ThreadLaunchService extends Context.Service<
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
+
+export class DelegatedTaskNotProjectedError extends Schema.TaggedError<DelegatedTaskNotProjectedError>()(
+  "DelegatedTaskNotProjectedError",
+  { commandId: CommandId },
+) {
+  override get message(): string {
+    return "Delegated task command did not produce a task projection.";
+  }
+}
+
+/**
+ * Requests a delegated task and prepares its child's workspace when the child
+ * starts in a new worktree. Shared by `delegate_task` and Team assignments.
+ */
+export const requestDelegatedTask = Effect.fn("ThreadLaunchService.requestDelegatedTask")(
+  function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
+  ) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const result = yield* threads.dispatch(command);
+    const taskEvent = result.storedEvents.find(
+      (stored) =>
+        stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
+    );
+    if (taskEvent?.event.type !== "subagent.updated") {
+      return yield* new DelegatedTaskNotProjectedError({ commandId: command.commandId });
+    }
+    const taskId: NodeId = taskEvent.event.payload.id;
+    const childThreadId = taskEvent.event.payload.childThreadId;
+    const childRunEvent = result.storedEvents.find(
+      (stored) => stored.event.type === "run.created" && stored.event.threadId === childThreadId,
+    );
+    if (
+      childThreadId !== null &&
+      childRunEvent?.event.type === "run.created" &&
+      childRunEvent.event.payload.workspacePreparation !== undefined
+    ) {
+      const launch = yield* ThreadLaunchService;
+      yield* launch.prepareRun({
+        commandId: command.commandId,
+        threadId: childThreadId,
+        runId: childRunEvent.event.payload.id,
+      });
+    }
+    return { taskId, childThreadId };
+  },
+);
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 

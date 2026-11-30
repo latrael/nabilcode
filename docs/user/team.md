@@ -22,4 +22,12 @@ You can change the reserve on the same page. If every model in a list is out, th
 
 Agents can call `t3_team_roster` to see each member, the model it would get right now, whether that is a fallback, and the account's usage.
 
-Handing work to members, from the Lead or with `@` mentions, arrives in a later update. For now the roster only records who is on the team and which model each would use.
+## The Team thread
+
+Choose **Create Team thread** in **Settings → Team** to start a General channel named "team". The Lead runs there on the first model in its list, in full access. **Open** jumps to it, and **Unlink** stops treating it as the Team thread without deleting it.
+
+Ask the Lead for something and it hands parts of the work to members. Each member's task shows in the thread as a delegated task card and runs on the member's current model, falling back down its list past the reserve. A task can run in another project, so the Lead can send a Builder to work in a repository. When a member finishes, its result wakes the Lead, which carries on from there. Members never get more access than the Team thread has.
+
+When the Lead's turn started on its own, such as from a schedule, it can only hand work to members marked **Unattended**.
+
+Only the Lead in the Team thread can assign work. Talking to a member directly with `@` arrives in a later update.

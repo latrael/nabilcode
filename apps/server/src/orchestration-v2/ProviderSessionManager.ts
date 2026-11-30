@@ -51,6 +51,7 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as CabinetAgentContext from "../cabinet/CabinetAgentContext.ts";
+import * as TeamService from "../team/TeamService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -435,6 +436,7 @@ export const layerWithOptions = (
       const cabinetAgentContext = yield* Effect.serviceOption(
         CabinetAgentContext.CabinetAgentContext,
       );
+      const teamService = yield* Effect.serviceOption(TeamService.TeamService);
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -611,9 +613,21 @@ export const layerWithOptions = (
                     : {
                         externalMcpServers: (agent: string) =>
                           cabinetAgentContext.value.mcpServers({ threadId, projectId, agent }),
-                        firstTurnPriming: (tools: boolean) =>
-                          cabinetAgentContext.value.firstTurnPriming({ projectId, tools }),
                       }),
+                  firstTurnPriming: (tools: boolean) =>
+                    Effect.all([
+                      Option.isNone(cabinetAgentContext)
+                        ? Effect.undefined
+                        : cabinetAgentContext.value.firstTurnPriming({ projectId, tools }),
+                      Option.isNone(teamService)
+                        ? Effect.undefined
+                        : teamService.value.priming(threadId),
+                    ]).pipe(
+                      Effect.map((parts) => {
+                        const text = parts.filter((part) => part !== undefined).join("\n\n");
+                        return text === "" ? undefined : text;
+                      }),
+                    ),
                 });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };

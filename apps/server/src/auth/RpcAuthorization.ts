@@ -114,6 +114,8 @@ export const RPC_REQUIRED_SCOPES = {
   // Tries a base URL and token with the saved token's reach, so only those who edit settings may.
   [WS_METHODS.cabinetTestConnection]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
+  // Saves the Team thread in settings, as configuring the team does.
+  [WS_METHODS.teamCreateThread]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,
   [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: AuthProvidersManageScope,

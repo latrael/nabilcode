@@ -425,8 +425,17 @@ const make = Effect.gen(function* () {
       function* (event: OrchestrationV2DomainEvent) {
         if (event.type === "run.updated") {
           const run = event.payload;
-          if (!isTelegramReplyStatus(run.status) || !run.userMessageId.startsWith("telegram:")) {
-            return;
+          if (!isTelegramReplyStatus(run.status)) return;
+          // In the Team thread every Lead turn answers, including wakes from finished members.
+          if (!run.userMessageId.startsWith("telegram:")) {
+            const current = yield* settings.getSettings;
+            if (
+              current.team.threadId === "" ||
+              event.threadId !== current.team.threadId ||
+              event.threadId !== current.telegram.threadId
+            ) {
+              return;
+            }
           }
           if (!remember(replied, run.id)) return;
           return yield* deliverReply(event.threadId, run);

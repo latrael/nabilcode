@@ -1,6 +1,8 @@
 import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as TeamHandoffService from "../../../team/TeamHandoffService.ts";
 import * as TeamService from "../../../team/TeamService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -16,4 +18,21 @@ const TeamRosterTool = Tool.make("t3_team_roster", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-export const TeamToolkit = Toolkit.make(TeamRosterTool);
+const TeamAssignTool = Tool.make("t3_team_assign", {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamHandoffService.TeamHandoffService,
+  ],
+  description:
+    "Team Lead only: give members tasks by handle, optionally in another projectId. Each runs on the member's current model and its result wakes you, so end your turn after assigning. Reuse clientRequestId to retry. task_status and task_cancel take each taskId.",
+  parameters: TeamHandoffService.TeamAssignInput,
+  success: TeamHandoffService.TeamAssignResult,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const TeamToolkit = Toolkit.make(TeamRosterTool, TeamAssignTool);

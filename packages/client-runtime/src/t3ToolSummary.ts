@@ -364,6 +364,9 @@ export function summarizeT3ToolCalls(
     case "team-roster":
       label = phrase("Checked", "check", `the team roster ${times}`);
       break;
+    case "team-assign":
+      label = phrase("Assigned", "assign", `work to the team ${times}`);
+      break;
     case "usage-read":
       label = phrase("Checked", "check", `usage limits ${times}`);
       break;

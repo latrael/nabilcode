@@ -96,6 +96,7 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.cabinetTestConnection)).toBe(
       AuthSettingsWriteScope,
     );
+    expect(requiredScopeForRpcMethod(WS_METHODS.teamCreateThread)).toBe(AuthSettingsWriteScope);
   });
 
   it("lets thread readers observe and refresh checkout branches", () => {

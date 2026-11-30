@@ -244,6 +244,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["roster lead builder research runner agents fallback chain handoff"],
   },
   {
+    id: "team-thread",
+    title: "Team thread",
+    to: "/settings/team",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["lead channel general handoff assign telegram"],
+  },
+  {
     id: "team-reserve",
     title: "Team usage reserve",
     to: "/settings/team",
