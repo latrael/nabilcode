@@ -1,6 +1,7 @@
 import type {
   SourceControlAppAccess,
   SourceControlProviderKind,
+  SourceControlProviderError,
   SourceControlSignInError,
   SourceControlSignInPrompt,
   SourceControlSignInResult,
@@ -48,7 +49,21 @@ export interface SourceControlSignIn {
   ) => Effect.Effect<SourceControlAppAccess["status"]>;
 }
 
+export interface SourceControlActivity {
+  readonly id: string;
+  readonly kind: "issue" | "pull_request" | "review_comment" | "ci_failure";
+  readonly occurredAt: number;
+  readonly title: string;
+  readonly body: string;
+  readonly url: string;
+}
+
 export interface SourceControlDriverInstance {
+  readonly listRepositoryActivity?: (input: {
+    readonly repository: string;
+    readonly since: number;
+    readonly until: number;
+  }) => Effect.Effect<ReadonlyArray<SourceControlActivity>, SourceControlProviderError>;
   readonly sourceControl: SourceControlProvider.SourceControlProvider["Service"];
   readonly discovery: SourceControlProviderDiscoverySpec;
   /** Null for a host whose pull requests this build cannot read. */

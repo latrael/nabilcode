@@ -8,6 +8,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
+import * as GitHubWatch from "./githubWatch/GitHubWatch.ts";
 import * as TelegramBridge from "./telegram/TelegramBridge.ts";
 import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
 import * as RunAdmission from "./autonomy/RunAdmission.ts";
@@ -885,8 +886,12 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
-  // Team assignments from /mcp and the Team thread from Settings; one instance by memoization.
-  Layer.provide(TeamHandoffService.layer.pipe(Layer.provide(RunAdmission.layer))),
+  Layer.provide(
+    Layer.merge(
+      TeamHandoffService.layer.pipe(Layer.provide(RunAdmission.layer)),
+      GitHubWatch.layer,
+    ),
+  ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.

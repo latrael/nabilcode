@@ -1499,6 +1499,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-task:webhook-delivery",
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
     }),
+    githubWatchLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:github-watch:live",
+      tag: WS_METHODS.githubWatchSubscribe,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
@@ -1764,6 +1768,10 @@ export function createServerEnvironmentAtoms<R, E>(
     signalProcess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:signal-process",
       tag: WS_METHODS.serverSignalProcess,
+    }),
+    configureGitHubWatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:github-watch:configure",
+      tag: WS_METHODS.githubWatchConfigure,
     }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",
