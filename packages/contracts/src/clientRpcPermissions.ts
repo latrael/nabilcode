@@ -59,6 +59,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamCreateThread]: AuthSettingsWriteScope,
   // An approval can grant an action beyond the operator’s own capabilities.
   [WS_METHODS.autonomyRespond]: AuthSettingsWriteScope,
+  // Connecting a mailbox saves its credentials in settings.
+  [WS_METHODS.gmailConnect]: AuthSettingsWriteScope,
+  [WS_METHODS.gmailCompleteConnect]: AuthSettingsWriteScope,
+  [WS_METHODS.gmailDisconnect]: AuthSettingsWriteScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,

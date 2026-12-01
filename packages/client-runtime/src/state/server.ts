@@ -1861,6 +1861,23 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.id]),
       },
     }),
+    gmailStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:gmail:status",
+      tag: WS_METHODS.gmailSubscribeStatus,
+      idleTtlMs: 0,
+    }),
+    connectGmail: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:gmail:connect",
+      tag: WS_METHODS.gmailConnect,
+    }),
+    completeGmailConnect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:gmail:complete-connect",
+      tag: WS_METHODS.gmailCompleteConnect,
+    }),
+    disconnectGmail: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:gmail:disconnect",
+      tag: WS_METHODS.gmailDisconnect,
+    }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",
       tag: WS_METHODS.serverListTextGeneratorModels,

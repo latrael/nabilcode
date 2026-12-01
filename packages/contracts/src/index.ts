@@ -69,6 +69,7 @@ export * from "./usage.ts";
 export * from "./scheduledTask.ts";
 export * from "./autonomy.ts";
 export * from "./githubWatch.ts";
+export * from "./gmail.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
 export * from "./rpc.ts";

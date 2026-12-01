@@ -10,6 +10,8 @@ import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchRea
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as GitHubWatch from "./githubWatch/GitHubWatch.ts";
 import * as TelegramBridge from "./telegram/TelegramBridge.ts";
+import * as GmailApi from "./gmail/GmailApi.ts";
+import * as GmailService from "./gmail/GmailService.ts";
 import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
 import * as RunAdmission from "./autonomy/RunAdmission.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -741,6 +743,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Layer.provide(VoiceNoteTranscriber.layer.pipe(Layer.provide(layerSpeechService))),
       ),
     ),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const gmail = yield* GmailService.GmailService;
+      yield* gmail.start();
+    }),
+  ).pipe(
+    // Exposed for the Gmail MCP tools and the Settings page; its sends wait on the same approvals.
+    Layer.provideMerge(GmailService.layer.pipe(Layer.provide(GmailApi.layer))),
+    Layer.provide(AutonomyPolicy.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,

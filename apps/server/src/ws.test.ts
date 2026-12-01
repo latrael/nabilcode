@@ -101,6 +101,7 @@ import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as TeamHandoffService from "./team/TeamHandoffService.ts";
 import * as GitHubWatch from "./githubWatch/GitHubWatch.ts";
 import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
+import * as GmailService from "./gmail/GmailService.ts";
 import * as TeamLedger from "./team/TeamLedger.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -839,6 +840,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(TeamHandoffService.TeamHandoffService)({}),
   Layer.mock(AutonomyPolicy.AutonomyPolicy)({}),
   Layer.mock(GitHubWatch.GitHubWatch)({}),
+  Layer.mock(GmailService.GmailService)({}),
   Layer.mock(TeamLedger.TeamLedger)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
