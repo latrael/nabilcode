@@ -255,6 +255,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["history unattended actions denied approvals"],
   },
   {
+    id: "autonomy-shell-approvals",
+    title: "Shell approvals",
+    to: "/settings/autonomy",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: ["full-access shell command force push merge delete email messages"],
+  },
+  {
     id: "autonomy-quiet-hours",
     title: "Quiet hours",
     to: "/settings/autonomy",

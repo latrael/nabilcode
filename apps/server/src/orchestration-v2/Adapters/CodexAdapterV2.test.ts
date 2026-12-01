@@ -3150,7 +3150,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           sandboxPolicy: { type: "readOnly" },
         },
         "full-access": {
-          approvalPolicy: "never",
+          approvalPolicy: {
+            granular: {
+              mcp_elicitations: true,
+              request_permissions: false,
+              rules: true,
+              sandbox_approval: false,
+              skill_approval: false,
+            },
+          },
           approvalsReviewer: "user",
           sandboxPolicy: { type: "dangerFullAccess" },
         },
@@ -3190,6 +3198,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         readonly turnId: string;
         readonly kind: "commandExecution" | "fileChange";
         readonly itemId: string;
+        readonly command?: string;
         readonly decision: string;
       }): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
         {
@@ -3203,7 +3212,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               turnId: input.turnId,
               itemId: input.itemId,
               startedAtMs: 1782622441000,
-              ...(input.kind === "commandExecution" ? { command: `cat ${input.itemId}` } : {}),
+              ...(input.kind === "commandExecution"
+                ? { command: input.command ?? `cat ${input.itemId}` }
+                : {}),
             },
           },
         },
@@ -3264,6 +3275,30 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           turnEvent("turn/completed", turnIds[0]!),
           ...startTurn(1),
           patchDecision!,
+          ...approval({
+            id: 105,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            itemId: "guarded-merge",
+            command: "gh pr merge 42",
+            decision: "decline",
+          }),
+          ...approval({
+            id: 106,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            itemId: "guarded-push",
+            command: "git push origin trunk",
+            decision: "accept",
+          }),
+          ...approval({
+            id: 107,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            itemId: "free-push",
+            command: "git push origin topic",
+            decision: "accept",
+          }),
           turnEvent("turn/completed", turnIds[1]!),
           ...startTurn(2),
           ...approval({
@@ -3318,6 +3353,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             runOrdinal: index + 1,
             providerTurnOrdinal: index + 1,
             runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode: turnModes[index]! },
+            ...(index === 1
+              ? {
+                  approveShellCommand: ((command) => {
+                    if (!("source" in command)) return Effect.succeed("unmatched");
+                    if (command.source === "gh pr merge 42") {
+                      return Effect.fail({ denied: "The owner declined." } as const);
+                    }
+                    return Effect.succeed(
+                      command.source === "git push origin trunk" ? "approved" : "unmatched",
+                    );
+                  }) satisfies ProviderAdapter.ProviderShellApproval,
+                }
+              : {}),
           });
         });
 

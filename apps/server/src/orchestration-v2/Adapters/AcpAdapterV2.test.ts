@@ -48,6 +48,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
@@ -3744,6 +3745,123 @@ describe("AcpAdapterV2", () => {
           );
         }
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("checks full-access ACP commands before a client terminal or an auto-approval", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let createTerminal: Parameters<Runtime["handleCreateTerminal"]>[0] | undefined;
+      let requestPermission: Parameters<Runtime["handleRequestPermission"]>[0] | undefined;
+      const instanceId = ProviderInstanceId.make("acp-shell-approval");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        clientTerminals: {},
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleRequestPermission: (handler) =>
+                Effect.sync(() => {
+                  requestPermission = handler;
+                }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+              handleCreateTerminal: (handler) =>
+                Effect.sync(() => {
+                  createTerminal = handler;
+                }).pipe(Effect.andThen(runtime.handleCreateTerminal(handler))),
+              prompt: () =>
+                Effect.gen(function* () {
+                  const denied = yield* createTerminal!(
+                    {
+                      sessionId: "mock-session-1",
+                      command: "gh",
+                      args: ["pr", "merge", "42"],
+                      cwd: "/repo",
+                    },
+                    { requestId: "guarded-command", method: "terminal/create" },
+                  ).pipe(Effect.result);
+                  assert.isTrue(Result.isFailure(denied));
+                  if (Result.isFailure(denied))
+                    assert.equal(denied.failure.message, "The owner declined.");
+                  const permission = (toolCallId: string, rawInput: unknown) =>
+                    requestPermission!(
+                      {
+                        sessionId: "mock-session-1",
+                        toolCall: { toolCallId, title: "Run a command", kind: "execute", rawInput },
+                        options: [
+                          { optionId: "allow-once", name: "Allow", kind: "allow_once" },
+                          { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+                        ],
+                      },
+                      { requestId: toolCallId, method: "session/request_permission" },
+                    );
+                  assert.deepEqual(
+                    (yield* permission("guarded", { command: "gh pr merge 42" })).outcome,
+                    { outcome: "selected", optionId: "reject-once" },
+                  );
+                  assert.deepEqual(
+                    (yield* permission("crashed", { command: ["git", "push"] })).outcome,
+                    { outcome: "selected", optionId: "reject-once" },
+                  );
+                  assert.deepEqual((yield* permission("free", { command: "git status" })).outcome, {
+                    outcome: "selected",
+                    optionId: "allow-once",
+                  });
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const threadId = ThreadId.make("acp-shell-approval");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" };
+      const runtime = yield* adapter.openSession({
+        threadId,
+        runtimePolicy,
+        modelSelection,
+        providerSessionId: ProviderSessionId.make("acp-shell-approval"),
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        runtimePolicy,
+        modelSelection,
+      });
+      yield* runtime.startTurn({
+        ...makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+        approveShellCommand: (command) => {
+          const line =
+            "source" in command ? command.source : [command.executable, ...command.args].join(" ");
+          if (line === "git push") return Effect.die("approval store unavailable");
+          return line === "gh pr merge 42" && command.cwd !== null
+            ? Effect.fail({ denied: "The owner declined." } as const)
+            : Effect.succeed("unmatched");
+        },
+      });
+      const terminal = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        ),
+      );
+      assert.equal(terminal.status, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -1442,7 +1442,26 @@ const AutonomyDailyRoleRunCaps = Schema.Array(
   Schema.Struct({ role: TeamMemberRole, maxRuns: AutonomyRunCap }),
 );
 
+const DefaultOn = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
+const AutonomyShellApprovals = Schema.Struct({
+  pushDefaultBranch: DefaultOn,
+  mergePullRequest: DefaultOn,
+  forcePush: DefaultOn,
+  deleteOutsideWorkspace: DefaultOn,
+  sendMessage: DefaultOn,
+});
+const DEFAULT_AUTONOMY_SHELL_APPROVALS = {
+  pushDefaultBranch: true,
+  mergePullRequest: true,
+  forcePush: true,
+  deleteOutsideWorkspace: true,
+  sendMessage: true,
+} satisfies typeof AutonomyShellApprovals.Type;
+
 export const AutonomySettings = Schema.Struct({
+  shellApprovals: AutonomyShellApprovals.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AUTONOMY_SHELL_APPROVALS)),
+  ),
   quietHours: AutonomyQuietHours.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_AUTONOMY_QUIET_HOURS)),
   ),
@@ -1534,6 +1553,7 @@ export const ServerSettings = Schema.Struct({
   autonomy: AutonomySettings.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({
+        shellApprovals: DEFAULT_AUTONOMY_SHELL_APPROVALS,
         quietHours: DEFAULT_AUTONOMY_QUIET_HOURS,
         quietHoursModels: [],
         dailyProviderRunCaps: [],
@@ -2022,6 +2042,15 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   autonomy: Schema.optionalKey(
     Schema.Struct({
+      shellApprovals: Schema.optionalKey(
+        Schema.Struct({
+          pushDefaultBranch: Schema.optionalKey(Schema.Boolean),
+          mergePullRequest: Schema.optionalKey(Schema.Boolean),
+          forcePush: Schema.optionalKey(Schema.Boolean),
+          deleteOutsideWorkspace: Schema.optionalKey(Schema.Boolean),
+          sendMessage: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
       quietHours: Schema.optionalKey(
         Schema.Struct({
           enabled: Schema.optionalKey(Schema.Boolean),

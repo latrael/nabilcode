@@ -2144,6 +2144,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onShellTool?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2297,7 +2298,25 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(input.onStop === undefined ? {} : { hooks: { Stop: [{ hooks: [input.onStop] }] } }),
+    ...(input.onStop === undefined && input.onShellTool === undefined
+      ? {}
+      : {
+          hooks: {
+            ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onShellTool === undefined
+              ? {}
+              : {
+                  PreToolUse: [
+                    {
+                      matcher: "^(Bash|Monitor)$",
+                      timeout: 65 * 60,
+                      onFailure: "block" as const,
+                      hooks: [input.onShellTool],
+                    },
+                  ],
+                }),
+          },
+        }),
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
   const additionalDirectories = [
@@ -12602,7 +12621,46 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          const queryPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides);
+          const shellApproval = turnInput.approveShellCommand;
+          const onShellTool: HookCallback | undefined =
+            shellApproval === undefined
+              ? undefined
+              : (hook, _toolUseId, { signal }) =>
+                  runPromise(
+                    Effect.gen(function* () {
+                      if (
+                        hook.hook_event_name !== "PreToolUse" ||
+                        (hook.tool_name !== "Bash" && hook.tool_name !== "Monitor")
+                      )
+                        return {};
+                      const toolInput = hook.tool_input;
+                      const source =
+                        typeof toolInput === "object" &&
+                        toolInput !== null &&
+                        "command" in toolInput
+                          ? toolInput.command
+                          : undefined;
+                      if (typeof source !== "string") return {};
+                      const active = yield* Ref.get(activeTurn);
+                      const guard =
+                        active === null ? shellApproval : active.input.approveShellCommand;
+                      if (guard === undefined) return {};
+                      return yield* guard({ source, cwd: hook.cwd }).pipe(
+                        Effect.as({}),
+                        Effect.catch(({ denied }) =>
+                          Effect.succeed({
+                            hookSpecificOutput: {
+                              hookEventName: "PreToolUse" as const,
+                              permissionDecision: "deny" as const,
+                              permissionDecisionReason: denied,
+                            },
+                          }),
+                        ),
+                      );
+                    }),
+                    { signal },
+                  );
+          const queryPolicyKey = `${claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides)}:${onShellTool !== undefined}`;
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations drain existing output without prompting; retain the live process regardless of selection.
@@ -12773,6 +12831,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(onShellTool === undefined ? {} : { onShellTool }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

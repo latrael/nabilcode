@@ -734,7 +734,10 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
 
-function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
+function codexRuntimeModeTurnDefaults(
+  runtimeMode: RuntimeMode,
+  shellApproval: boolean,
+): {
   readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
   readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
   readonly sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy;
@@ -771,7 +774,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
           granular: {
             mcp_elicitations: true,
             request_permissions: false,
-            rules: false,
+            rules: shellApproval,
             sandbox_approval: false,
             skill_approval: false,
           },
@@ -803,6 +806,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly nativeThreadId: string;
     readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly shellApproval?: boolean;
     readonly modelSelection: ModelSelection;
     readonly hasT3Mcp?: boolean;
     readonly browserToolsAvailable?: boolean;
@@ -816,7 +820,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     /** Context from outside T3, such as the thread's Cabinet project. */
     readonly primingText?: string;
   }) {
-    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
+    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(
+      input.runtimePolicy.runtimeMode,
+      input.shellApproval === true,
+    );
     const approvalPolicy =
       input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
@@ -5896,6 +5903,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            const approve = context.input.approveShellCommand;
+            if (
+              approve !== undefined &&
+              payload.command != null &&
+              payload.networkApprovalContext == null &&
+              (payload.kind === undefined || payload.kind === "command")
+            ) {
+              // Any failure to approve, including a crashed check, declines the command.
+              const result = yield* Effect.exit(
+                approve({ source: payload.command, cwd: payload.cwd ?? null }),
+              );
+              // Default full access asks only for owner rules, so T3's check decides those prompts.
+              const policy = context.input.runtimePolicy;
+              const decidesRulePrompts =
+                policy.runtimeMode === "full-access" && policy.approvalPolicy === undefined;
+              if (Exit.isFailure(result) || result.value === "approved" || decidesRulePrompts) {
+                return {
+                  decision: Exit.isFailure(result) ? "decline" : "accept",
+                } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+              }
+            }
             const allowance = sessionAllowance(payload.threadId, context);
             if (allowance.has("command")) {
               return {
@@ -7592,6 +7620,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ? codexInput
                   : [...codexInput, { type: "text", text: turnInput.usageNote }],
               runtimePolicy: turnInput.runtimePolicy,
+              shellApproval: turnInput.approveShellCommand !== undefined,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,

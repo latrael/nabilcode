@@ -3838,6 +3838,77 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
 
+  it.effect("blocks a Bash tool through the pre-tool hook in full-access mode", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-claude-shell-approval"),
+        text: "Review this pull request.",
+        attachments: [],
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "full-access" },
+      });
+      yield* harness.runtime.startTurn({
+        ...input,
+        approveShellCommand: (command) => {
+          if (!("source" in command) || command.source === "git status") {
+            return Effect.succeed("unmatched");
+          }
+          return command.source === "gh pr merge 42" && command.cwd === "/workspace"
+            ? Effect.fail({ denied: "The owner declined." } as const)
+            : Effect.die("approval store unavailable");
+        },
+      });
+      const options = harness.getOpenedOptions();
+      assert.equal(options?.permissionMode, "bypassPermissions");
+      const matcher = options?.hooks?.PreToolUse?.[0];
+      assert.equal(matcher?.onFailure, "block");
+      assert.equal(matcher?.matcher, "^(Bash|Monitor)$");
+      const hook = matcher!.hooks[0]!;
+      const runHook = (command: string) =>
+        Effect.tryPromise({
+          catch: () => "hook rejected" as const,
+          try: (signal) =>
+            hook(
+              {
+                hook_event_name: "PreToolUse",
+                tool_name: "Bash",
+                tool_input: { command },
+                tool_use_id: "bash-probe",
+                agent_id: "native-worker",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/test/transcript.jsonl",
+                cwd: "/workspace",
+                permission_mode: "bypassPermissions",
+              },
+              "bash-probe",
+              { signal },
+            ),
+        });
+      assert.deepEqual(yield* runHook("git status"), {});
+      assert.deepEqual(yield* runHook("gh pr merge 42"), {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: "The owner declined.",
+        },
+      });
+      // A failed check rejects the callback, and `onFailure: "block"` makes Claude refuse the call.
+      yield* runHook("rm -rf /").pipe(Effect.flip);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   describe("ClaudeAdapterV2 session title sync", () => {
     type TitleSyncHarness = Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>;
     const startTurn = Effect.fnUntraced(function* (

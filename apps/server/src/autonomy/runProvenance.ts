@@ -109,12 +109,12 @@ export const runProvenance = Effect.fn("runProvenance")(function* (
   return yield* runProvenanceWith(threads.getThreadRecords, threadId, run);
 });
 
-export const activeRun = Effect.fn("activeRun")(function* (
+export const activeRun = Effect.fn("activeRun")(function* <E>(
+  getRecords: RecordReader<E>,
   threadId: ThreadId,
   providerInstanceId?: ProviderInstanceId,
 ) {
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+  const { runs } = yield* getRecords(threadId, ["runs"], {
     runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
   });
   return runs

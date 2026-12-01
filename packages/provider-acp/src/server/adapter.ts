@@ -1318,6 +1318,27 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
         .join("\n");
 }
 
+/** The shell command a permission request would run, read from its raw input or an execute call's title. */
+function permissionShellCommand(
+  toolCall: EffectAcpSchema.RequestPermissionRequest["toolCall"],
+  cwd: string | null,
+): Parameters<ProviderAdapter.ProviderShellApproval>[0] | undefined {
+  const rawInput = unknownRecord(toolCall.rawInput);
+  const command = rawInput?.command;
+  const commandCwd = typeof rawInput?.cwd === "string" ? rawInput.cwd : cwd;
+  if (typeof command === "string") return { source: command, cwd: commandCwd };
+  if (
+    Array.isArray(command) &&
+    command.length > 0 &&
+    command.every((word) => typeof word === "string")
+  ) {
+    return { executable: command[0]!, args: command.slice(1), cwd: commandCwd };
+  }
+  return toolCall.kind === "execute" && typeof toolCall.title === "string"
+    ? { source: toolCall.title, cwd: commandCwd }
+    : undefined;
+}
+
 function pathFromToolCall(toolCall: AcpToolCallState): string | undefined {
   const locations = toolCall.data.locations;
   if (Array.isArray(locations)) {
@@ -2084,6 +2105,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
+        let latestShellApproval: ProviderAdapter.ProviderShellApproval | undefined;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -6838,7 +6860,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           if (clientTerminals === undefined) return;
           yield* targetRuntime.handleCreateTerminal((request) =>
-            guardClientTerminalCreate.pipe(Effect.andThen(clientTerminals.create(request))),
+            Effect.gen(function* () {
+              yield* guardClientTerminalCreate;
+              const approve = latestShellApproval;
+              if (approve !== undefined) {
+                const cwd = request.cwd ?? input.runtimePolicy.cwd;
+                const args = request.args ?? [];
+                const checked = yield* Effect.exit(
+                  approve(
+                    options.clientTerminals?.shellCommands === true && args.length === 0
+                      ? { source: request.command, cwd }
+                      : { executable: request.command, args, cwd },
+                  ),
+                );
+                if (Exit.isFailure(checked)) {
+                  const failure = Cause.findErrorOption(checked.cause);
+                  return yield* EffectAcpErrors.AcpRequestError.internalError(
+                    Option.isSome(failure)
+                      ? failure.value.denied
+                      : "T3 could not check this command for approval.",
+                  );
+                }
+              }
+              return yield* clientTerminals.create(request);
+            }),
           );
           yield* targetRuntime.handleTerminalOutput(clientTerminals.output);
           yield* targetRuntime.handleTerminalWaitForExit(clientTerminals.waitForExit);
@@ -6966,6 +7011,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const approveShell = latestShellApproval;
+              const shellCommand =
+                approveShell === undefined
+                  ? undefined
+                  : permissionShellCommand(params.toolCall, latestRuntimePolicy.cwd);
+              // Any failure to approve, including a crashed check, rejects the call.
+              const shellDenied =
+                approveShell !== undefined &&
+                shellCommand !== undefined &&
+                Exit.isFailure(yield* Effect.exit(approveShell(shellCommand)));
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest = params,
@@ -6985,12 +7040,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // tool already seen under the same id so policy can tell a
                   // read from a write.
                   const knownKind = context?.tools.get(params.toolCall.toolCallId)?.kind;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    params.toolCall.kind == null && knownKind !== undefined
-                      ? { ...params, toolCall: { ...params.toolCall, kind: knownKind } }
-                      : params,
-                  );
+                  const disposition = shellDenied
+                    ? ("deny" as const)
+                    : dispositionFor(
+                        context?.input.runtimePolicy ?? latestRuntimePolicy,
+                        params.toolCall.kind == null && knownKind !== undefined
+                          ? { ...params, toolCall: { ...params.toolCall, kind: knownKind } }
+                          : params,
+                      );
                   if (disposition === "allow") {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);
                     return {
@@ -8607,6 +8664,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
+            latestShellApproval = turnInput.approveShellCommand;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
