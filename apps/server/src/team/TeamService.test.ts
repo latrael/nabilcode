@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ThreadId, type TeamMember } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId, type TeamMember } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageAwareness from "../usage/UsageAwareness.ts";
@@ -39,6 +41,10 @@ const layer = TeamService.layer.pipe(
       } as never),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       Layer.mock(UsageAwareness.UsageAwareness)({ instances: Effect.succeed([]) }),
+      Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(false) }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:team")),
+      }),
     ),
   ),
 );

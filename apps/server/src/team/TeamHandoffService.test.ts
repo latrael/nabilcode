@@ -49,13 +49,13 @@ const checkedAt = "2026-09-03T11:00:00.000Z";
 const home = EnvironmentId.make("environment:team");
 const pc = EnvironmentId.make("environment:pc");
 
-const scope = (threadId = teamThreadId): McpInvocationScope => ({
+const scope = (threadId = teamThreadId, instance = "claudeAgent"): McpInvocationScope => ({
   environmentId: home,
   requestNamespace: "provider-session:lead",
   thread: {
     threadId,
     providerSessionId: "provider-session:lead",
-    providerInstanceId: ProviderInstanceId.make("claude"),
+    providerInstanceId: ProviderInstanceId.make(instance),
   },
   client: undefined,
   capabilities: new Set(["orchestration"]),
@@ -162,7 +162,7 @@ const harness = (options: {
         ordinal: 1,
         status: "running",
         rootNodeId: NodeId.make(`${runId}:root`),
-        providerInstanceId: ProviderInstanceId.make("claude"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         userMessageId: messageId,
       },
     ],
@@ -493,6 +493,14 @@ describe("TeamHandoffService.assign", () => {
       code: "capability_denied",
     },
     {
+      name: "an @mentioned member running in the Team thread",
+      caller: teamThreadId,
+      instance: "codex",
+      assignments: [{ member: "research", task: "Look it up." }],
+      scheduled: false,
+      code: "capability_denied",
+    },
+    {
       name: "an attended member on a scheduled Lead turn",
       caller: teamThreadId,
       assignments: [
@@ -560,13 +568,15 @@ describe("TeamHandoffService.assign", () => {
     },
   ] as const)(
     "refuses $name and starts none of the work",
-    ({ caller, assignments, scheduled, code }) =>
+    ({ caller, assignments, scheduled, code, ...rest }) =>
       Effect.gen(function* () {
         const { dispatched, layer } = harness({ scheduled });
         yield* Effect.gen(function* () {
           const service = yield* TeamHandoffService.TeamHandoffService;
           const error = yield* service
-            .assign(scope(caller), { assignments: [assignments[0], ...assignments.slice(1)] })
+            .assign(scope(caller, "instance" in rest ? rest.instance : undefined), {
+              assignments: [assignments[0], ...assignments.slice(1)],
+            })
             .pipe(Effect.flip);
           assert.equal(error.code, code);
           assert.deepEqual(dispatched, []);

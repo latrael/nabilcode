@@ -78,6 +78,8 @@ describe("V2 preview upgrade", () => {
         [96, "RepairStaleTitleRegeneration"],
         [97, "AutonomyAudit"],
         [98, "AutonomyRunAdmissions"],
+        [99, "GitHubWatch"],
+        [100, "ScheduledTaskTeamMember"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -199,6 +201,8 @@ describe("V2 preview upgrade", () => {
         [96, "RepairStaleTitleRegeneration"],
         [97, "AutonomyAudit"],
         [98, "AutonomyRunAdmissions"],
+        [99, "GitHubWatch"],
+        [100, "ScheduledTaskTeamMember"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
