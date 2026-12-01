@@ -15,6 +15,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type TeamMember,
+  type TeamTarget,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -27,6 +28,16 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+export function isLocalRunnerModel(driver: ServerProvider["driver"] | undefined, model: string) {
+  if (driver !== "acpRegistry") return false;
+  // OpenCode's newer ACP catalog encodes provider/model pairs as JSON.
+  const pair = model.startsWith("[")
+    ? /^\[\s*"(ollama|lmstudio)"\s*,\s*"([^"]+)"\s*\]$/.exec(model)
+    : /^(ollama|lmstudio)\/(.+)$/.exec(model);
+  if (!pair?.[2]) return false;
+  return pair[1] === "lmstudio" || !/(?:-cloud|:cloud)(?:$|:)/i.test(pair[2]);
+}
+
 /**
  * The usage windows that limit `model` and have not reset yet. A window with an unknown reset
  * still counts. Without a model, every window that has not reset.
@@ -36,6 +47,7 @@ export function liveUsageWindows(
   now: number,
   model?: string,
 ): ReadonlyArray<ServerProviderUsageWindow> {
+  if (model !== undefined && isLocalRunnerModel(provider?.driver, model)) return [];
   const windows = provider?.usageLimits?.windows ?? [];
   const live = windows.filter(
     (window) =>
@@ -136,10 +148,11 @@ function isProviderSelectable(provider: ServerProvider | undefined): provider is
 export type TeamTargetSelection =
   | {
       readonly type: "selected";
-      readonly selection: ModelSelection;
+      readonly selection: TeamTarget;
       /** The member's first choice, when a later chain entry was picked instead. */
-      readonly fellBackFrom?: ModelSelection;
+      readonly fellBackFrom?: TeamTarget;
     }
+  | { readonly type: "linked"; readonly label: string }
   | { readonly type: "unavailable"; readonly nextResetAt?: string };
 
 /**
@@ -152,11 +165,19 @@ export function selectTeamTarget(
   now: number,
   options: {
     readonly thresholdPercent: number;
-    readonly eligible?: (selection: ModelSelection) => boolean;
+    readonly eligible?: (selection: TeamTarget) => boolean;
+    readonly environmentId?: EnvironmentId;
+    readonly reachableEnvironments?: ReadonlyMap<EnvironmentId, string>;
   },
 ): TeamTargetSelection {
   let nextResetAt: number | null = null;
+  let linkedEnvironment: string | undefined;
   for (const [index, selection] of member.chain.entries()) {
+    const { environmentId } = selection;
+    if (environmentId !== undefined && environmentId !== options.environmentId) {
+      linkedEnvironment ??= options.reachableEnvironments?.get(environmentId);
+      continue;
+    }
     if (options.eligible?.(selection) === false) continue;
     const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
     if (!isProviderSelectable(provider)) continue;
@@ -177,6 +198,7 @@ export function selectTeamTarget(
         nextResetAt = resetsAt;
     }
   }
+  if (linkedEnvironment !== undefined) return { type: "linked", label: linkedEnvironment };
   return {
     type: "unavailable",
     ...(nextResetAt === null

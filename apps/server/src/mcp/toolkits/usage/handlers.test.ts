@@ -18,6 +18,7 @@ import * as UsageHandlers from "./handlers.ts";
 import { UsageToolkit } from "./tools.ts";
 
 const checkedAt = "2026-09-03T11:00:00.000Z";
+const localModel = "ollama/qwen3:8b";
 
 const provider = (
   instanceId: string,
@@ -38,7 +39,7 @@ const provider = (
   ...overrides,
 });
 
-it.effect("lists each enabled instance's live windows and marks unknown limits", () =>
+it.effect("lists live windows, unknown limits and models that have no service quota", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-09-03T12:00:00.000Z"));
     const toolkit = yield* UsageToolkit;
@@ -76,6 +77,14 @@ it.effect("lists each enabled instance's live windows and marks unknown limits",
           name: "kiro",
           windows: [],
           notice: "No limits reported.",
+        },
+        {
+          instanceId: "opencode",
+          provider: "acpRegistry",
+          name: "acpRegistry",
+          windows: [],
+          unlimitedModels: [localModel],
+          notice: "Local models have no service quota.",
         },
       ],
     });
@@ -133,6 +142,17 @@ it.effect("lists each enabled instance's live windows and marks unknown limits",
                       },
                     }),
                     provider("kiro", "kiro"),
+                    provider("opencode", "acpRegistry", {
+                      models: [
+                        { slug: localModel, name: "Qwen", isCustom: false, capabilities: null },
+                      ],
+                      usageLimits: {
+                        checkedAt,
+                        windows: [
+                          { id: "account", kind: "weekly", label: "Week", usedPercent: 100 },
+                        ],
+                      },
+                    }),
                     provider("grok", "grok", { enabled: false }),
                   ]),
                 }),

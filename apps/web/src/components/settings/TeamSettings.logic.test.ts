@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -131,5 +132,35 @@ describe("buildSuggestedTeam", () => {
     ]);
     expect(missing).toEqual(["Codex", "Antigravity Gemini 4 Neon", "Antigravity Gemini"]);
     expect(members.map((entry) => entry.id)).toEqual(["lead"]);
+  });
+
+  it("prefers available local OpenCode models for the Runner with Gemini as fallback", () => {
+    const ollama = '["ollama","qwen3:8b"]';
+    const lmStudio = "lmstudio/qwen/qwen3";
+    const pc = EnvironmentId.make("pc");
+    const { members } = buildSuggestedTeam(
+      [
+        ...all,
+        provider("opencode", "acpRegistry", [
+          model("ollama/qwen3:cloud", { isDefault: true }),
+          model(ollama),
+        ]),
+        provider("opencode-disabled", "acpRegistry", [model("ollama/other")], { enabled: false }),
+      ],
+      [{ environmentId: pc, providers: [provider("opencode", "acpRegistry", [model(lmStudio)])] }],
+    );
+    expect(members.find((member) => member.role === "runner")?.chain).toEqual([
+      { instanceId: "opencode", model: ollama },
+      { instanceId: "opencode", model: lmStudio, environmentId: pc },
+      { instanceId: "agy", model: "gemini-4-argon" },
+    ]);
+    expect(members.find((member) => member.role === "research")?.chain).toEqual([
+      { instanceId: "agy", model: "gemini-4-argon" },
+    ]);
+    expect(
+      buildSuggestedTeam([provider("opencode", "acpRegistry", [model(ollama)])]).members.map(
+        (member) => member.role,
+      ),
+    ).toEqual(["runner"]);
   });
 });
