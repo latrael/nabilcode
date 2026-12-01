@@ -26,7 +26,9 @@ import {
   paceRemainingPercent,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
+  selectScheduledTeamTarget,
   selectTeamTarget,
+  teamMemberUsage,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -1943,5 +1945,93 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("team strip and scheduled targets", () => {
+  const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+  const agy = { instanceId: ProviderInstanceId.make("agy"), model: "gemini-4-neon" };
+  const member = (id: string, unattended: boolean) => ({
+    id,
+    label: id.toUpperCase(),
+    role: "builder" as const,
+    instructions: "",
+    chain: [codex, agy] as const,
+    unattended,
+  });
+  const team = (threadId = "thread-team") => ({
+    threadId,
+    reservePercent: 85,
+    members: [member("builder", true), member("research", false)],
+  });
+  const codexUsed = (usedPercent: number) =>
+    provider({
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [{ ...window, usedPercent }],
+      },
+    });
+  const agyUsed = (usedPercent?: number) =>
+    provider({
+      instanceId: agy.instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+      ...(usedPercent === undefined
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:00:00.000Z",
+              windows: [{ ...window, id: "gemini-pro", usedPercent }],
+            },
+          }),
+    });
+  const antigravity = agyUsed();
+
+  it.each([
+    ["has room", 40, 0, "working", 60, codex, codex],
+    ["is past the reserve and a fallback has room", 90, 20, "working", 80, agy, codex],
+    ["is past the reserve and so is the fallback", 90, 95, "reserve", 10, codex, codex],
+    ["is spent and so is the fallback", 100, 100, "reserve", 0, codex, null],
+  ] as const)(
+    "shows a member whose first model %s",
+    (_name, codexPercent, agyPercent, state, remaining, shown, direct) => {
+      const [builder] = teamMemberUsage(
+        team(),
+        [codexUsed(codexPercent), agyUsed(agyPercent)],
+        now,
+      );
+      expect(builder).toMatchObject({ state, remainingPercent: remaining, shown, direct });
+    },
+  );
+
+  it("shows unknown when no limits are reported, and keeps the member reachable", () => {
+    const [builder] = teamMemberUsage(team(), [provider({}), antigravity], now);
+    expect(builder).toMatchObject({ state: "unknown", remainingPercent: null, direct: codex });
+  });
+
+  it("points a schedule at the Team thread on an unattended member's target at the reserve", () => {
+    expect(selectScheduledTeamTarget(team(), "builder", [codexUsed(40), antigravity], now)).toEqual(
+      {
+        type: "selected",
+        threadId: "thread-team",
+        selection: codex,
+      },
+    );
+    expect(selectScheduledTeamTarget(team(), "builder", [codexUsed(85), antigravity], now)).toEqual(
+      { type: "selected", threadId: "thread-team", selection: agy },
+    );
+  });
+
+  it.each([
+    ["a member not marked unattended", team(), "research", /not marked unattended/],
+    ["an unknown member", team(), "ghost", /No team member/],
+    ["a team with no thread", team(""), "builder", /Create the Team thread/],
+  ])("refuses %s", (_name, settings, memberId, message) => {
+    const target = selectScheduledTeamTarget(settings, memberId, [codexUsed(40), antigravity], now);
+    expect(target).toMatchObject({ type: "refused", message: expect.stringMatching(message) });
+  });
+
+  it("refuses when every model is past the reserve", () => {
+    const target = selectScheduledTeamTarget(team(), "builder", [codexUsed(90)], now);
+    expect(target).toMatchObject({ type: "refused", message: expect.stringContaining("no model") });
   });
 });

@@ -621,7 +621,7 @@ export const layerWithOptions = (
                         : cabinetAgentContext.value.firstTurnPriming({ projectId, tools }),
                       Option.isNone(teamService)
                         ? Effect.undefined
-                        : teamService.value.priming(threadId),
+                        : teamService.value.priming(threadId, providerInstanceId),
                     ]).pipe(
                       Effect.map((parts) => {
                         const text = parts.filter((part) => part !== undefined).join("\n\n");

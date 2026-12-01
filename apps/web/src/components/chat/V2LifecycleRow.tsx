@@ -65,7 +65,7 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { subagentResumedSince } from "./V2LifecycleRow.logic";
+import { subagentResumedSince, teamTaskCaption } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
 
@@ -421,6 +421,26 @@ function SubagentTimelineLink(props: {
   );
   const remote = props.remote ?? agent?.remoteChild;
   const remoteEnvironment = useEnvironment(remote?.environmentId ?? null);
+  const team = agent?.team;
+  // Selectors keep each card from re-rendering on unrelated settings or provider changes.
+  const teamMemberLabel = useAtomValue(
+    serverEnvironment.settingsValueAtom(props.parentRef.environmentId),
+    (settings) =>
+      settings?.team.members.find((member) => member.id === team?.memberId)?.label ?? null,
+  );
+  const fallbackModelName = useAtomValue(
+    serverEnvironment.providersValueAtom(props.parentRef.environmentId),
+    (providers) => {
+      const from = team?.fallbackFrom;
+      if (from === undefined) return null;
+      return (
+        providers
+          ?.find((provider) => provider.instanceId === from.instanceId)
+          ?.models.find((model) => model.slug === from.model)?.name ?? null
+      );
+    },
+  );
+  const teamCaption = teamTaskCaption({ team, memberLabel: teamMemberLabel, fallbackModelName });
   const navigate = useNavigate();
   const threadId = props.threadId;
   // A task in a linked environment opens there, if this client is connected to it.
@@ -462,6 +482,11 @@ function SubagentTimelineLink(props: {
           <span className="min-w-0 truncate text-xs font-medium text-foreground">
             {props.title}
           </span>
+          {teamCaption !== null ? (
+            <span className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">
+              {teamCaption}
+            </span>
+          ) : null}
           {remote !== undefined ? (
             <span className="shrink-0 text-xs text-muted-foreground">on {remote.label}</span>
           ) : null}

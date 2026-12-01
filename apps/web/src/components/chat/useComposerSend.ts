@@ -110,6 +110,7 @@ import {
   resolvePromptProviderRouting,
   resolvePromptProviderTargets,
 } from "./composerModelMentions";
+import { findUnavailableTeamMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { GROUP_TURN_TEXT } from "./composerNoteMode";
 import { getComposerProviderState, resolveMentionTargetOptions } from "./composerProviderState";
 import { useMultipleModelSend } from "./useMultipleModelSend";
@@ -865,6 +866,7 @@ export function useComposerSend(input: ComposerSendInput) {
       multipleModelSelections === null && sendCtx.modelOptionsByInstance
         ? {
             prompt: messageTextForSend,
+            teamMembers: sendCtx.team?.members,
             instanceEntries: sendCtx.routableProviderInstanceEntries ?? providerInstanceEntries,
             modelOptionsByInstance: sendCtx.modelOptionsByInstance,
             currentChannelModelSelection: ctxSelectedModelSelection,
@@ -873,6 +875,18 @@ export function useComposerSend(input: ComposerSendInput) {
               : {}),
           }
         : null;
+    // A member with no model left cannot run, and falling through would hand its message to the Lead.
+    const spentMember = findUnavailableTeamMentions(
+      messageTextForSend,
+      sendCtx.team?.members ?? [],
+    )[0];
+    if (spentMember !== undefined) {
+      setThreadError(
+        threadIdForSend,
+        `${spentMember.label} has no model with usage left. Mention another member or wait for its limits to reset.`,
+      );
+      return;
+    }
     // Several @mentions (or @all): the first agent runs now, the rest queue behind it on this
     // thread and see the earlier answers through the provider handoff.
     const mentionedTargets =
@@ -967,6 +981,13 @@ export function useComposerSend(input: ComposerSendInput) {
     const effectiveModelSelection: ModelSelection = (() => {
       if (addressedSelection === null) return ctxSelectedModelSelection;
       const routed = addressedSelection;
+      // A member's or the Lead's own options, such as effort, beat the sticky choice for that model.
+      if (
+        routed.options !== undefined &&
+        (promptProviderRouting?.teamMemberId !== undefined || routed === sendCtx.team?.lead)
+      ) {
+        return routed;
+      }
       const draftStore = useComposerDraftStore.getState();
       const targetOptions = resolveMentionTargetOptions({
         model: routed.model,

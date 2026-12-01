@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
+  type TeamSettings,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -110,17 +111,25 @@ const make = Effect.gen(function* () {
 
   /**
    * The Team thread's Lead, or a project lead it started. The chain is read from the task
-   * rows, so a member two levels down can never assign, whatever its prompt says.
+   * rows, so a member two levels down can never assign, whatever its prompt says. In the Team
+   * thread only a run on one of the Lead's models counts, so an @mentioned member cannot assign.
    */
   const resolveCaller = Effect.fn("TeamHandoffService.resolveCaller")(function* (
-    teamThreadId: string,
+    team: TeamSettings,
     thread: OrchestrationV2AppThread,
+    instanceId: ProviderInstanceId,
   ) {
-    if (teamThreadId !== "" && thread.id === teamThreadId) return { kind: "lead" } as const;
+    const teamThreadId = team.threadId;
     const refused = failure(
       "capability_denied",
       "Only the Lead in the Team thread, or a project lead it started, can assign work to the team.",
     );
+    if (teamThreadId !== "" && thread.id === teamThreadId) {
+      const lead = team.members.find((member) => member.role === "lead");
+      return lead?.chain.some((target) => target.instanceId === instanceId) === true
+        ? ({ kind: "lead" } as const)
+        : yield* refused;
+    }
     if (
       teamThreadId === "" ||
       thread.lineage.relationshipToParent !== "subagent" ||
@@ -194,7 +203,7 @@ const make = Effect.gen(function* () {
       const parent = yield* records(scope.thread.threadId, ["runs"], {
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
       }).pipe(Effect.mapError(unavailable));
-      const caller = yield* resolveCaller(team.threadId, parent.thread);
+      const caller = yield* resolveCaller(team, parent.thread, scope.thread.providerInstanceId);
       const parentRun = parent.runs
         .filter(ThreadManagementService.isActiveRun)
         .toSorted((left, right) => right.ordinal - left.ordinal)[0];

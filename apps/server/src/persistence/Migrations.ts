@@ -107,6 +107,7 @@ import Migration0096 from "./Migrations/096_RepairStaleTitleRegeneration.ts";
 import Migration0097 from "./Migrations/097_AutonomyAudit.ts";
 import Migration0098 from "./Migrations/098_AutonomyRunAdmissions.ts";
 import Migration0099 from "./Migrations/099_GitHubWatch.ts";
+import Migration0100 from "./Migrations/100_ScheduledTaskTeamMember.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -209,6 +210,7 @@ const migrationEntries = [
   [97, "AutonomyAudit", Migration0097],
   [98, "AutonomyRunAdmissions", Migration0098],
   [99, "GitHubWatch", Migration0099],
+  [100, "ScheduledTaskTeamMember", Migration0100],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -117,8 +117,18 @@ export interface PromptRoutingProviderInstance {
   readonly models?: ReadonlyArray<PromptRoutingModelOption> | undefined;
 }
 
+/** A roster member an @mention can reach, with the target a direct pick runs. */
+export interface PromptTeamMember {
+  readonly id: string;
+  readonly label: string;
+  /** The first target under 100% of its limits; null when every target is out. */
+  readonly selection: ModelSelection | null;
+}
+
 export interface PromptProviderRoutingInput {
   readonly prompt: string;
+  /** Set in the Team thread, where a member's handle routes to its own target. */
+  readonly teamMembers?: ReadonlyArray<PromptTeamMember> | undefined;
   readonly instanceEntries: ReadonlyArray<PromptRoutingProviderInstance>;
   readonly modelOptionsByInstance: ReadonlyMap<
     ProviderInstanceId,
@@ -134,6 +144,8 @@ export interface PromptProviderRoutingResult {
   readonly matchedHandle: string | null;
   readonly matchedModelLabel: string | null;
   readonly matchedTargetLabel: string | null;
+  /** Set when the mention named a roster member. */
+  readonly teamMemberId?: string | undefined;
 }
 
 export interface ComposerModelMentionOccurrence {
@@ -388,6 +400,37 @@ export function formatComposerModelMention(instanceId: string, model: string): s
 
 export function formatComposerProviderMention(instanceId: string): string {
   return `provider:${instanceId}`;
+}
+
+/** Prompt text addressing a roster member; a plain `@handle` typed by hand works too. */
+export function formatComposerTeamMention(memberId: string): string {
+  return `team:${memberId}`;
+}
+
+const TEAM_MEMBER_TOKEN_PATTERN =
+  /(?<![^\s,(["'])(?:@|team:)([a-z][a-z0-9_-]{0,31})(?=$|[\s,.;:!?)\]"'])/gu;
+
+/** The roster handles a prompt addresses, in order of appearance. */
+function collectTeamMemberMentions(
+  text: string,
+  members: ReadonlyArray<Pick<PromptTeamMember, "id">>,
+): ReadonlyArray<{ readonly memberId: string; readonly start: number }> {
+  if (members.length === 0 || (!text.includes("@") && !text.includes("team:"))) return [];
+  const ids = new Set(members.map((member) => member.id));
+  const found: Array<{ memberId: string; start: number }> = [];
+  for (const match of text.matchAll(TEAM_MEMBER_TOKEN_PATTERN)) {
+    if (ids.has(match[1]!)) found.push({ memberId: match[1]!, start: match.index });
+  }
+  return found;
+}
+
+/** Members a prompt addresses that have no target left, so the send can say why it cannot run. */
+export function findUnavailableTeamMentions(
+  text: string,
+  members: ReadonlyArray<PromptTeamMember>,
+): ReadonlyArray<PromptTeamMember> {
+  const mentioned = new Set(collectTeamMemberMentions(text, members).map((hit) => hit.memberId));
+  return members.filter((member) => mentioned.has(member.id) && member.selection === null);
 }
 
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `router/anthropic/opus`.
@@ -833,7 +876,7 @@ export function resolvePromptProviderTargets(
   }
   const seen = new Set<string>();
   const unique = results.filter((result) => {
-    const key = result.modelSelection.instanceId;
+    const key = result.teamMemberId ?? result.modelSelection.instanceId;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -853,6 +896,31 @@ function collectResolvedMentions(input: PromptProviderRoutingInput): ReadonlyArr
     readonly start: number;
     readonly result: PromptProviderRoutingResult;
   }> = [];
+
+  const teamMembers = input.teamMembers ?? [];
+  const teamMentionStarts = new Set<number>();
+  for (const mention of collectTeamMemberMentions(input.prompt, teamMembers)) {
+    // A handle claimed by the roster never falls through to provider matching.
+    teamMentionStarts.add(mention.start);
+    const member = teamMembers.find((candidate) => candidate.id === mention.memberId)!;
+    const instance = eligibleInstances.find(
+      (entry) => entry.instanceId === member.selection?.instanceId,
+    );
+    if (member.selection === null || !instance) continue;
+    const options = getInstanceOptions(instance, input.modelOptionsByInstance);
+    const option = options.find((candidate) => candidate.slug === member.selection?.model);
+    const built = buildResolvedSelection(
+      instance,
+      member.selection.model,
+      option,
+      input.currentChannelModelSelection,
+      `@${member.id}`,
+    );
+    resolvedMentions.push({
+      start: mention.start,
+      result: { ...built, modelSelection: member.selection, teamMemberId: member.id },
+    });
+  }
 
   for (const mention of collectComposerModelMentions(input.prompt)) {
     const instance =
@@ -911,6 +979,7 @@ function collectResolvedMentions(input: PromptProviderRoutingInput): ReadonlyArr
       const rawToken = trimModelSlug(match[1]!);
       if (rawToken.length === 0) continue;
       const start = match.index;
+      if (teamMentionStarts.has(start)) continue;
 
       const separatorIndex = rawToken.search(/[/:]/u);
       if (separatorIndex > 0) {

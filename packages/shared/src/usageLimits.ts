@@ -15,6 +15,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type TeamMember,
+  type TeamSettings,
   type TeamTarget,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
@@ -205,6 +206,109 @@ export function selectTeamTarget(
       ? {}
       : { nextResetAt: DateTime.formatIso(DateTime.makeUnsafe(nextResetAt)) }),
   };
+}
+
+/** A user who @mentions a member picked it directly, so only a spent window rules it out. */
+const TEAM_DIRECT_THRESHOLD_PERCENT = 100;
+
+export type TeamMemberUsageState = "working" | "reserve" | "unknown";
+
+export interface TeamMemberUsage {
+  readonly memberId: string;
+  readonly label: string;
+  /** What an @mention would run: the first target under 100%, or null when every one is out. */
+  readonly direct: ModelSelection | null;
+  /** The target the strip's numbers describe. */
+  readonly shown: ModelSelection;
+  /** Share left on the tightest window that limits `shown`, or null when none is reported. */
+  readonly remainingPercent: number | null;
+  /** `working`: the app would pick it now. `reserve`: only an @mention reaches it. */
+  readonly state: TeamMemberUsageState;
+}
+
+/** The strip's view of each member, from provider snapshots the client already has. */
+export function teamMemberUsage(
+  team: Pick<TeamSettings, "reservePercent" | "members">,
+  providers: readonly ServerProvider[],
+  now: number,
+): ReadonlyArray<TeamMemberUsage> {
+  return team.members.map((member) => {
+    const app = selectTeamTarget(member, providers, now, {
+      thresholdPercent: team.reservePercent,
+    });
+    const direct = selectTeamTarget(member, providers, now, {
+      thresholdPercent: TEAM_DIRECT_THRESHOLD_PERCENT,
+    });
+    const shown =
+      app.type === "selected"
+        ? app.selection
+        : direct.type === "selected"
+          ? direct.selection
+          : member.chain[0];
+    const windows = liveUsageWindows(
+      providers.find((provider) => provider.instanceId === shown.instanceId),
+      now,
+      shown.model,
+    );
+    const remainingPercent =
+      windows.length === 0
+        ? null
+        : Math.max(0, Math.round(100 - Math.max(...windows.map((window) => window.usedPercent))));
+    return {
+      memberId: member.id,
+      label: member.label,
+      direct: direct.type === "selected" ? direct.selection : null,
+      shown,
+      remainingPercent,
+      state:
+        remainingPercent === null ? "unknown" : app.type === "selected" ? "working" : "reserve",
+    };
+  });
+}
+
+export type ScheduledTeamTarget =
+  | { readonly type: "selected"; readonly threadId: string; readonly selection: ModelSelection }
+  | { readonly type: "refused"; readonly message: string };
+
+/** Why a schedule cannot be bound to `memberId`, or null when it can. Usage is not part of it. */
+export function scheduledTeamMemberProblem(
+  team: Pick<TeamSettings, "threadId" | "members">,
+  memberId: string,
+): string | null {
+  const member = team.members.find((candidate) => candidate.id === memberId);
+  if (member === undefined) return `No team member "${memberId}".`;
+  if (team.threadId === "") return "Create the Team thread before scheduling a member.";
+  if (!member.unattended) {
+    return `${member.label} is not marked unattended, so it cannot take scheduled work.`;
+  }
+  return null;
+}
+
+/**
+ * Where a schedule bound to a member runs. Nobody is watching, so only a member marked
+ * unattended qualifies and the reserve applies, as it does to the Lead's own unattended turns.
+ */
+export function selectScheduledTeamTarget(
+  team: Pick<TeamSettings, "threadId" | "reservePercent" | "members">,
+  memberId: string,
+  providers: readonly ServerProvider[],
+  now: number,
+): ScheduledTeamTarget {
+  const problem = scheduledTeamMemberProblem(team, memberId);
+  if (problem !== null) return { type: "refused", message: problem };
+  const member = team.members.find((candidate) => candidate.id === memberId)!;
+  const selected = selectTeamTarget(member, providers, now, {
+    thresholdPercent: team.reservePercent,
+  });
+  if (selected.type !== "selected") {
+    // No environment options are passed, so chain entries on other environments are skipped.
+    const nextResetAt = selected.type === "unavailable" ? selected.nextResetAt : undefined;
+    return {
+      type: "refused",
+      message: `${member.label} has no model with usage left${nextResetAt === undefined ? "" : ` until ${nextResetAt}`}.`,
+    };
+  }
+  return { type: "selected", threadId: team.threadId, selection: selected.selection };
 }
 
 export function resolveNewThreadModelSelection(input: {

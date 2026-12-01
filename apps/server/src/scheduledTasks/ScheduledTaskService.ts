@@ -4,6 +4,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   MessageId,
+  type ModelSelection,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ScheduledTask,
   ScheduledTaskError,
@@ -58,10 +59,13 @@ import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { scheduledTeamMemberProblem, selectScheduledTeamTarget } from "@t3tools/shared/usageLimits";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isBuiltInTask } from "./builtInTasks.ts";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
@@ -223,6 +227,7 @@ interface ScheduledTaskRow {
   readonly project_id: string;
   readonly thread_id: string | null;
   readonly thread_mode: string;
+  readonly team_member_id: string | null;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
   readonly runtime_mode: string;
@@ -425,6 +430,7 @@ const decodeRow = Effect.fnUntraced(
       projectId: row.project_id,
       threadId: row.thread_id,
       threadMode: row.thread_mode,
+      ...(row.team_member_id === null ? {} : { teamMemberId: row.team_member_id }),
       workspaceStrategy,
       modelSelection,
       runtimeMode: row.runtime_mode,
@@ -501,6 +507,9 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    // Read through the context so team-less layers, such as tests, still build.
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -552,6 +561,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        team_member_id,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -594,6 +604,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        team_member_id,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -672,6 +683,7 @@ export const layer = Layer.effect(
           project_id,
           thread_id,
           thread_mode,
+          team_member_id,
           workspace_strategy_json,
           model_selection_json,
           runtime_mode,
@@ -697,6 +709,7 @@ export const layer = Layer.effect(
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
+          ${task.teamMemberId ?? null},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
@@ -729,6 +742,7 @@ export const layer = Layer.effect(
             ELSE COALESCE(excluded.thread_id, scheduled_tasks.thread_id)
           END,
           thread_mode = excluded.thread_mode,
+          team_member_id = excluded.team_member_id,
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
@@ -1059,6 +1073,7 @@ export const layer = Layer.effect(
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
+          modelSelection?: ModelSelection,
         ): ReturnType<typeof threadManagement.sendToThread> =>
           threadManagement
             .sendToThread({
@@ -1071,6 +1086,7 @@ export const layer = Layer.effect(
               text: prompt,
               attachments: [],
               mode: "queue",
+              ...(modelSelection === undefined ? {} : { modelSelection }),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: active.createdBy,
               creationSource: active.creationSource,
@@ -1085,7 +1101,7 @@ export const layer = Layer.effect(
                         Effect.flatMap((shell) =>
                           shell === null || shell.projectId === projectId
                             ? Effect.fail(error)
-                            : sendBound(threadId, shell.projectId, retries - 1),
+                            : sendBound(threadId, shell.projectId, retries - 1, modelSelection),
                         ),
                       ),
               }),
@@ -1099,41 +1115,52 @@ export const layer = Layer.effect(
                 Effect.fail(taskError("Built-in task is unavailable.", { taskId: active.id }))
               ).pipe(Effect.as(null)),
             )
-          : active.threadId === null
+          : active.teamMemberId !== undefined
             ? yield* Effect.exit(
-                threadLaunch
-                  .launch({
-                    commandId,
-                    projectId: active.projectId,
-                    title: active.title,
-                    modelSelection: active.modelSelection,
-                    runtimeMode: active.runtimeMode,
-                    interactionMode: active.interactionMode,
-                    workspaceStrategy: active.workspaceStrategy,
-                    initialMessage: {
-                      messageId,
-                      scheduledTaskId: active.id,
-                      ...untrusted,
-                      text: prompt,
-                      attachments: [],
-                    },
-                    createdBy: active.createdBy,
-                    creationSource: active.creationSource,
-                  })
-                  .pipe(
-                    Effect.map((launched) => launched.threadId),
-                    Effect.tap((threadId) =>
-                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                // The roster decides on every fire: the member may have been unmarked, or spent.
+                resolveTeamRun(active.teamMemberId).pipe(
+                  Effect.flatMap((target) =>
+                    sendBound(target.threadId, target.projectId, 2, target.selection).pipe(
+                      Effect.as(target.threadId),
                     ),
                   ),
-              )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                  Effect.as(ThreadId.make(active.threadId)),
                 ),
-              );
+              )
+            : active.threadId === null
+              ? yield* Effect.exit(
+                  threadLaunch
+                    .launch({
+                      commandId,
+                      projectId: active.projectId,
+                      title: active.title,
+                      modelSelection: active.modelSelection,
+                      runtimeMode: active.runtimeMode,
+                      interactionMode: active.interactionMode,
+                      workspaceStrategy: active.workspaceStrategy,
+                      initialMessage: {
+                        messageId,
+                        scheduledTaskId: active.id,
+                        ...untrusted,
+                        text: prompt,
+                        attachments: [],
+                      },
+                      createdBy: active.createdBy,
+                      creationSource: active.creationSource,
+                    })
+                    .pipe(
+                      Effect.map((launched) => launched.threadId),
+                      Effect.tap((threadId) =>
+                        threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                      ),
+                    ),
+                )
+              : yield* Effect.exit(
+                  // The stored selection only seeds fresh threads. A bound run
+                  // follows the thread's current provider, so it passes none.
+                  sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                    Effect.as(ThreadId.make(active.threadId)),
+                  ),
+                );
 
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
@@ -1410,6 +1437,70 @@ export const layer = Layer.effect(
         }),
       );
 
+    const readTeamSettings = Effect.fn("ScheduledTaskService.readTeamSettings")(function* () {
+      if (Option.isNone(serverSettings)) {
+        return yield* taskError("The Team is not available on this server.");
+      }
+      const { team } = yield* serverSettings.value.getSettings.pipe(
+        Effect.mapError((cause) => taskError("Could not read the team roster.", { cause })),
+      );
+      return team;
+    });
+
+    const teamThreadProject = Effect.fn("ScheduledTaskService.teamThreadProject")(function* (
+      threadId: string,
+    ) {
+      const shell = yield* threadManagement
+        .getThreadShell(ThreadId.make(threadId))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* taskError("The Team thread no longer exists. Create it in Settings → Team.");
+      }
+      return shell.projectId;
+    });
+
+    /** A task bound to a member fires into the Team thread; the destination follows the roster. */
+    const bindTeamMember = Effect.fn("ScheduledTaskService.bindTeamMember")(function* (
+      input: ScheduledTaskUpsertInput,
+    ) {
+      const stored =
+        input.teamMemberId === undefined && input.id !== undefined
+          ? (yield* findTask(input.id))?.teamMemberId
+          : undefined;
+      const memberId =
+        input.teamMemberId === undefined ? stored : (input.teamMemberId ?? undefined);
+      if (memberId === undefined) return input;
+      const team = yield* readTeamSettings();
+      const problem = scheduledTeamMemberProblem(team, memberId);
+      if (problem !== null) return yield* taskError(problem);
+      return {
+        ...input,
+        teamMemberId: memberId,
+        projectId: yield* teamThreadProject(team.threadId),
+        threadId: ThreadId.make(team.threadId),
+        threadMode: "continue" as const,
+      };
+    });
+
+    /** Picks the member's target now, at the reserve, and where the Team thread lives. */
+    const resolveTeamRun = Effect.fn("ScheduledTaskService.resolveTeamRun")(function* (
+      memberId: string,
+    ) {
+      const team = yield* readTeamSettings();
+      if (Option.isNone(providerRegistry)) {
+        return yield* taskError("The Team is not available on this server.");
+      }
+      const providers = yield* providerRegistry.value.getProviders;
+      const now = DateTime.toEpochMillis(yield* localNow);
+      const target = selectScheduledTeamTarget(team, memberId, providers, now);
+      if (target.type === "refused") return yield* taskError(target.message);
+      return {
+        threadId: ThreadId.make(target.threadId),
+        projectId: yield* teamThreadProject(target.threadId),
+        selection: target.selection,
+      };
+    });
+
     const requireDestinationThread = Effect.fn("ScheduledTaskService.requireDestinationThread")(
       function* (threadId: ThreadId, projectId: ProjectId, taskId: ScheduledTaskId) {
         const thread = yield* threadManagement
@@ -1436,7 +1527,8 @@ export const layer = Layer.effect(
 
     const save: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input) {
+    )(function* (rawInput) {
+      const input = yield* bindTeamMember(rawInput);
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -1577,6 +1669,7 @@ export const layer = Layer.effect(
         projectId: input.projectId,
         threadId,
         threadMode,
+        ...(input.teamMemberId == null ? {} : { teamMemberId: input.teamMemberId }),
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,

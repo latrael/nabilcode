@@ -52,7 +52,11 @@ import {
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  formatComposerModelMention,
+  formatComposerTeamMention,
+  type PromptTeamMember,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -115,6 +119,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { useTeamThread } from "./useTeamThread";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   reconcileAttachmentContextReferences,
@@ -364,6 +369,8 @@ export interface ChatComposerHandle {
     lastUsedModelByInstance: ReadonlyMap<ProviderInstanceId, string>;
     /** Where a message without an @mention goes; null posts it as a note. */
     lastAgentSelection: ModelSelection | null;
+    /** Set in the Team thread: handles an @mention can name, and the Lead's target. */
+    team: { members: ReadonlyArray<PromptTeamMember>; lead: ModelSelection | null } | null;
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
   };
   validateProviderInput: (providerInput: string) => boolean;
@@ -1010,10 +1017,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     lockedProvider === null
       ? providerInstanceEntries
       : providerInstanceEntries.filter((entry) => entry.driverKind === lockedProvider);
+  const teamThread = useTeamThread(environmentId, activeThreadId, providerStatuses);
   const promptProviderRouting =
     multipleModelSelections === null && !activePendingProgress && prompt.trim().length > 0
       ? resolvePromptProviderRouting({
           prompt,
+          teamMembers: teamThread?.promptMembers,
           instanceEntries: routableProviderInstanceEntries,
           modelOptionsByInstance,
           currentChannelModelSelection: selectedModelSelection,
@@ -1025,16 +1034,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (state) => state.noteThreadKeys[noteThreadKey] === true,
   );
   const toggleNoteMode = useComposerNoteModeStore((state) => state.toggle);
+  // In the Team thread a message with no @ goes to the Lead, whoever spoke last.
   const lastAgentSelection =
     multipleModelSelections === null
-      ? resolveLastAgentSelection({
-          runs: activeThreadRuns,
-          noteMode,
-          isRoutable: (selection) =>
-            routableProviderInstanceEntries.some(
-              (entry) => entry.instanceId === selection.instanceId,
-            ),
-        })
+      ? !noteMode && teamThread?.leadSelection != null
+        ? teamThread.leadSelection
+        : resolveLastAgentSelection({
+            runs: activeThreadRuns,
+            noteMode,
+            isRoutable: (selection) =>
+              routableProviderInstanceEntries.some(
+                (entry) => entry.instanceId === selection.instanceId,
+              ),
+          })
       : null;
   const mentionSelection = promptProviderRouting?.switchedByMention
     ? promptProviderRouting.modelSelection
@@ -1262,6 +1274,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       modelOptionsByInstance,
       lastUsedModelByInstance,
     },
+    teamThread,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -2227,9 +2240,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "model") {
+    if (item.type === "model" || item.type === "team-member") {
       if (trigger.kind !== "path") return;
-      const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
+      const replacement = `${
+        item.type === "team-member"
+          ? formatComposerTeamMention(item.memberId)
+          : formatComposerModelMention(item.instanceId, item.model)
+      } `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3416,6 +3433,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         modelOptionsByInstance,
         lastUsedModelByInstance,
         lastAgentSelection,
+        team:
+          teamThread === null
+            ? null
+            : { members: teamThread.promptMembers, lead: teamThread.leadSelection },
       }),
       setMultipleModelSelections,
       validateProviderInput: (providerInput: string) => {
@@ -3484,6 +3505,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       modelOptionsByInstance,
       lastUsedModelByInstance,
       lastAgentSelection,
+      teamThread,
       compactThreadContextStable,
     ],
   );

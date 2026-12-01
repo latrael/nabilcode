@@ -13,6 +13,8 @@ import {
   type RuntimeMode,
   type ProviderInteractionMode,
   type ServerSettings,
+  type TeamMember,
+  type TeamSettings,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -108,6 +110,8 @@ export interface DraftState {
   readonly projectId: string;
   readonly threadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
+  /** The team member the task runs as in the Team thread; empty for none. */
+  readonly teamMemberId: string;
   readonly workspaceMode: WorkspaceMode;
   readonly baseRef: string;
   readonly startFromOrigin: boolean;
@@ -296,6 +300,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     projectId: task.projectId,
     threadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
+    teamMemberId: task.teamMemberId ?? "",
     workspaceMode: task.workspaceStrategy.type,
     baseRef: task.workspaceStrategy.type === "worktree" ? task.workspaceStrategy.baseRef : "main",
     startFromOrigin:
@@ -441,4 +446,23 @@ export function defaultScheduledTaskProjectId<
       (scopedToProject ? scopedProjects[0] : undefined)
     )?.id ?? ""
   );
+}
+
+/** Members a schedule can run as: the unattended ones, and the current pick so it stays visible. */
+export function schedulableTeamMembers(
+  team: Pick<TeamSettings, "threadId" | "members">,
+  selectedId: string,
+): ReadonlyArray<TeamMember> {
+  return team.members.filter(
+    (member) => (team.threadId !== "" && member.unattended) || member.id === selectedId,
+  );
+}
+
+/** Sent when a member is picked, or was and is no longer; null unbinds. */
+export function teamMemberUpsert(
+  draft: Pick<DraftState, "teamMemberId">,
+  stored: Pick<ScheduledTask, "teamMemberId"> | null,
+): { readonly teamMemberId?: string | null } {
+  if (draft.teamMemberId !== "") return { teamMemberId: draft.teamMemberId };
+  return stored?.teamMemberId === undefined ? {} : { teamMemberId: null };
 }

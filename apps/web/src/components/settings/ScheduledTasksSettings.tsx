@@ -108,7 +108,9 @@ import {
   scheduleLabel,
   scheduledTaskDefaultModel,
   WEEKDAY_LABELS,
+  schedulableTeamMembers,
   taskToDraft,
+  teamMemberUpsert,
   unbindDraftFromThread,
   type DraftState,
   type ScheduleMode,
@@ -181,6 +183,7 @@ const EMPTY_DRAFT: DraftState = {
   projectId: "",
   threadId: "",
   threadMode: "new_thread",
+  teamMemberId: "",
   workspaceMode: "worktree",
   baseRef: "main",
   startFromOrigin: true,
@@ -817,6 +820,9 @@ function ScheduledTaskRow({
           {task.lastRunStatus !== "never" ? (
             <Badge variant={statusVariant(task.lastRunStatus)}>{task.lastRunStatus}</Badge>
           ) : null}
+          {task.teamMemberId !== undefined ? (
+            <Badge variant="secondary">Team · @{task.teamMemberId}</Badge>
+          ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
@@ -1420,6 +1426,7 @@ function ScheduledTaskEditorForm({
         project.id === task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  const teamMembers = schedulableTeamMembers(settings.team, draft.teamMemberId);
   const submissionPending = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
@@ -1557,6 +1564,7 @@ function ScheduledTaskEditorForm({
       projectId: selectedProjectId as ProjectId,
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      ...teamMemberUpsert(draft, task),
       workspaceStrategy,
       modelSelection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1679,6 +1687,39 @@ function ScheduledTaskEditorForm({
               }
             />
           </Field>
+
+          {teamMembers.length > 0 ? (
+            <Field label="Team member" htmlFor="scheduled-task-team-member">
+              <Select
+                value={draft.teamMemberId}
+                onValueChange={(teamMemberId) =>
+                  setDraft((current) => ({ ...current, teamMemberId: teamMemberId ?? "" }))
+                }
+              >
+                <SelectTrigger size="sm" id="scheduled-task-team-member">
+                  <SelectValue>
+                    {teamMembers.find((member) => member.id === draft.teamMemberId)?.label ??
+                      "None"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="" label="None">
+                    None
+                  </SelectItem>
+                  {teamMembers.map((member) => (
+                    <SelectItem key={member.id} value={member.id} label={member.label}>
+                      {member.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {draft.teamMemberId === ""
+                  ? "Run the task as a team member in the Team thread. Only members marked Unattended are listed."
+                  : "Runs in the Team thread on this member's current model. The destination, project and model below are not used."}
+              </p>
+            </Field>
+          ) : null}
 
           <ScheduledTaskDestination
             environmentId={environmentId}
