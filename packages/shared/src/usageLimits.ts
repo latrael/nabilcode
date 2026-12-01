@@ -232,7 +232,10 @@ export function teamMemberUsage(
   providers: readonly ServerProvider[],
   now: number,
 ): ReadonlyArray<TeamMemberUsage> {
-  return team.members.map((member) => {
+  return team.members.flatMap((member): TeamMemberUsage[] => {
+    // An external member has no model to run, so it has no usage and cannot be @mentioned.
+    const first = member.chain[0];
+    if (first === undefined) return [];
     const app = selectTeamTarget(member, providers, now, {
       thresholdPercent: team.reservePercent,
     });
@@ -244,7 +247,7 @@ export function teamMemberUsage(
         ? app.selection
         : direct.type === "selected"
           ? direct.selection
-          : member.chain[0];
+          : first;
     const windows = liveUsageWindows(
       providers.find((provider) => provider.instanceId === shown.instanceId),
       now,
@@ -254,15 +257,17 @@ export function teamMemberUsage(
       windows.length === 0
         ? null
         : Math.max(0, Math.round(100 - Math.max(...windows.map((window) => window.usedPercent))));
-    return {
-      memberId: member.id,
-      label: member.label,
-      direct: direct.type === "selected" ? direct.selection : null,
-      shown,
-      remainingPercent,
-      state:
-        remainingPercent === null ? "unknown" : app.type === "selected" ? "working" : "reserve",
-    };
+    return [
+      {
+        memberId: member.id,
+        label: member.label,
+        direct: direct.type === "selected" ? direct.selection : null,
+        shown,
+        remainingPercent,
+        state:
+          remainingPercent === null ? "unknown" : app.type === "selected" ? "working" : "reserve",
+      },
+    ];
   });
 }
 
@@ -277,6 +282,9 @@ export function scheduledTeamMemberProblem(
 ): string | null {
   const member = team.members.find((candidate) => candidate.id === memberId);
   if (member === undefined) return `No team member "${memberId}".`;
+  if (member.role === "external") {
+    return `${member.label} runs outside T3, so it cannot take scheduled work.`;
+  }
   if (team.threadId === "") return "Create the Team thread before scheduling a member.";
   if (!member.unattended) {
     return `${member.label} is not marked unattended, so it cannot take scheduled work.`;

@@ -454,7 +454,9 @@ export function schedulableTeamMembers(
   selectedId: string,
 ): ReadonlyArray<TeamMember> {
   return team.members.filter(
-    (member) => (team.threadId !== "" && member.unattended) || member.id === selectedId,
+    (member) =>
+      member.role !== "external" &&
+      ((team.threadId !== "" && member.unattended) || member.id === selectedId),
   );
 }
 

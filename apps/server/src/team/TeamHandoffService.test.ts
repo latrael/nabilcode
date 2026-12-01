@@ -831,6 +831,18 @@ describe("team ledger actions", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("refuses to reassign to an external member and cancels nothing", () => {
+    const { calls, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const refused = yield* service
+        .updateTask(scope(), { action: "reassign", taskId: memberTaskId, member: "grok" })
+        .pipe(Effect.flip);
+      assert.equal(refused.code, "invalid_request");
+      assert.isEmpty(calls);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("lets a project lead cancel its task through task_cancel", () => {
     const { calls, layer } = harness({});
     return Effect.gen(function* () {

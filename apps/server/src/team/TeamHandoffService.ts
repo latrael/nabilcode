@@ -740,7 +740,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         if (existing !== null && existing.deletedAt === null) return { threadId };
       }
-      const lead = team.members.find((member) => member.role === "lead")?.chain[0];
+      const lead = team.members.find((member) => member.role === "lead");
       if (lead === undefined) return yield* fail("Add a Lead to the team first.");
       const { environmentId } = yield* teamService.locations([]);
       const leadTarget = lead.chain.find(
