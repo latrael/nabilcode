@@ -87,7 +87,7 @@ When Cabinet is enabled and has a token that works with its MCP endpoint, a comp
 
 ## Autonomy
 
-Open **Settings → Autonomy** to answer approval requests, see recent agent activity, and set limits on unattended work. T3 asks before an agent deletes a project or scheduled task through a T3 tool. You can answer in the app from a device with permission to manage the environment's settings, or from a linked Telegram account. In Telegram, `/audit` shows recent approvals and actions.
+Open **Settings → Autonomy** to answer approval requests, see recent agent activity, and set limits on unattended work. T3 asks before an agent deletes a project or scheduled task through a T3 tool, or sends an email through [Gmail](gmail.md). You can answer in the app from a device with permission to manage the environment's settings, or from a linked Telegram account. In Telegram, `/audit` shows recent approvals and actions.
 
 During quiet hours, unattended runs can start only on free or local models you select, and proactive Telegram messages are silenced. The window uses the environment's local time. An empty model list pauses unattended starts during the window.
 

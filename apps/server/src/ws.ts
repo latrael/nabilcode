@@ -10,6 +10,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as TeamHandoffService from "./team/TeamHandoffService.ts";
 import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
+import * as GmailService from "./gmail/GmailService.ts";
 import * as TeamLedger from "./team/TeamLedger.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -1548,6 +1549,7 @@ export const layerWsRpc = (
       const cabinetIngest = yield* CabinetIngest.CabinetIngest;
       const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
       const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
+      const gmail = yield* GmailService.GmailService;
       const teamLedger = yield* TeamLedger.TeamLedger;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -2929,6 +2931,11 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.teamCreateThread]: () => teamHandoffs.createTeamThread,
         [WS_METHODS.autonomySubscribe]: () => autonomy.subscribe,
+        [WS_METHODS.gmailSubscribeStatus]: () => gmail.status,
+        [WS_METHODS.gmailConnect]: () => gmail.connect,
+        [WS_METHODS.gmailCompleteConnect]: (input) =>
+          gmail.completeConnect(input.callbackUrl).pipe(Effect.as({})),
+        [WS_METHODS.gmailDisconnect]: () => gmail.disconnect.pipe(Effect.as({})),
         [WS_METHODS.autonomyRespond]: (input) =>
           autonomy
             .respond({ id: input.id, decision: input.decision, via: "app" })
@@ -3588,6 +3595,7 @@ export const layer = Layer.unwrap(
     const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
     const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
     const githubWatch = yield* GitHubWatch.GitHubWatch;
+    const gmail = yield* GmailService.GmailService;
     const teamLedger = yield* TeamLedger.TeamLedger;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -3693,6 +3701,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(GitHubWatch.GitHubWatch, githubWatch),
                 ),
               ),
+              Layer.provide(Layer.succeed(GmailService.GmailService, gmail)),
               Layer.provide(Layer.succeed(TeamLedger.TeamLedger, teamLedger)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(

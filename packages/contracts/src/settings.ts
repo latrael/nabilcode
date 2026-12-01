@@ -1386,6 +1386,24 @@ export const TelegramSettings = Schema.Struct({
 });
 export type TelegramSettings = typeof TelegramSettings.Type;
 
+/** New inbox mail the team hears about: Gmail search syntax. */
+export const DEFAULT_GMAIL_FILTER =
+  "in:inbox -category:promotions -category:updates -category:social";
+
+export const GmailSettings = Schema.Struct({
+  /** A Google Cloud OAuth client of type "Desktop app", created by the owner. */
+  clientId: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  clientSecret: secretSetting(TrimmedString).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Set by Connect, cleared by Disconnect. */
+  refreshToken: secretSetting(TrimmedString).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The connected mailbox's address; empty while disconnected. */
+  account: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** When the account connected; mail from before it never reaches the team. */
+  connectedAt: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  filter: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_GMAIL_FILTER))),
+});
+export type GmailSettings = typeof GmailSettings.Type;
+
 export const TeamMemberRole = Schema.Literals(["lead", "builder", "research", "runner"]);
 export type TeamMemberRole = typeof TeamMemberRole.Type;
 
@@ -1542,6 +1560,18 @@ export const ServerSettings = Schema.Struct({
         allowedUserIds: [],
         linkCode: "",
         threadId: "",
+      }),
+    ),
+  ),
+  gmail: GmailSettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        account: "",
+        connectedAt: "",
+        filter: DEFAULT_GMAIL_FILTER,
       }),
     ),
   ),
@@ -2029,6 +2059,16 @@ export const ServerSettingsPatch = Schema.Struct({
       allowedUserIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
       linkCode: Schema.optionalKey(TrimmedString),
       threadId: Schema.optionalKey(TrimmedString),
+    }),
+  ),
+  gmail: Schema.optionalKey(
+    Schema.Struct({
+      clientId: Schema.optionalKey(TrimmedString),
+      clientSecret: Schema.optionalKey(TrimmedString),
+      refreshToken: Schema.optionalKey(TrimmedString),
+      account: Schema.optionalKey(TrimmedString),
+      connectedAt: Schema.optionalKey(TrimmedString),
+      filter: Schema.optionalKey(TrimmedString),
     }),
   ),
   team: Schema.optionalKey(

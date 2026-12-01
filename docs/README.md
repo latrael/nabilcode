@@ -21,6 +21,7 @@
 - [Team](./user/team.md)
 - [Secrets](./user/secrets.md)
 - [Telegram](./user/telegram.md)
+- [Gmail](./user/gmail.md)
 - [Product usage data](./user/telemetry.md)
 - [Remote access](./user/remote-access.md)
 - [Guest links](./user/guest-links.md)

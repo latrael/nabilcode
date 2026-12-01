@@ -38,6 +38,7 @@ export type SettingsPath =
   | "/settings/secrets"
   | "/settings/cabinet"
   | "/settings/telegram"
+  | "/settings/gmail"
   | "/settings/team"
   | "/settings/autonomy"
   | "/settings/maintenance"
@@ -116,6 +117,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/secrets": msg("Secrets"),
   "/settings/cabinet": msg("Cabinet"),
   "/settings/telegram": msg("Telegram"),
+  "/settings/gmail": msg("Gmail"),
   "/settings/team": msg("Team"),
   "/settings/autonomy": msg("Autonomy"),
   "/settings/maintenance": msg("Maintenance"),
@@ -166,6 +168,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       "/settings/access",
       "/settings/cabinet",
       "/settings/telegram",
+      "/settings/gmail",
       ...(isSecretsFeatureEnabled ? (["/settings/secrets"] as const) : []),
     ],
   },
@@ -397,6 +400,30 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     environmentOnly: true,
     searchTerms: ["thread threads unlink conversation"],
+  },
+  {
+    id: "gmail-client",
+    title: "Gmail OAuth client",
+    to: "/settings/gmail",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["google cloud client id secret desktop app email mail"],
+  },
+  {
+    id: "gmail-account",
+    title: "Gmail account",
+    to: "/settings/gmail",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["connect disconnect revoke email mail inbox google"],
+  },
+  {
+    id: "gmail-filter",
+    title: "Gmail filter",
+    to: "/settings/gmail",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["new mail inbox triage team search query promotions"],
   },
   {
     id: "storage-worktree-keep-when",
@@ -1528,6 +1555,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/cabinet": "environment-defaults",
   "/settings/telegram": "environment-defaults",
+  "/settings/gmail": "environment-defaults",
   "/settings/team": "environment-defaults",
   "/settings/autonomy": "environment",
   "/settings/scheduled-tasks": null,

@@ -45,6 +45,7 @@ import {
   AutonomyRespondResult,
   AutonomySnapshot,
 } from "./autonomy.ts";
+import { GmailCompleteConnectInput, GmailConnectResult, GmailError, GmailStatus } from "./gmail.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -458,6 +459,11 @@ export const WS_METHODS = {
 
   autonomySubscribe: "autonomy.subscribe",
   autonomyRespond: "autonomy.respond",
+
+  gmailSubscribeStatus: "gmail.subscribeStatus",
+  gmailConnect: "gmail.connect",
+  gmailCompleteConnect: "gmail.completeConnect",
+  gmailDisconnect: "gmail.disconnect",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1609,6 +1615,31 @@ const WsAutonomyRespondRpc = Rpc.make(WS_METHODS.autonomyRespond, {
   error: Schema.Union([AutonomyAuditError, EnvironmentAuthorizationError]),
 });
 
+const WsGmailSubscribeStatusRpc = Rpc.make(WS_METHODS.gmailSubscribeStatus, {
+  payload: Schema.Struct({}),
+  success: GmailStatus,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsGmailConnectRpc = Rpc.make(WS_METHODS.gmailConnect, {
+  payload: Schema.Struct({}),
+  success: GmailConnectResult,
+  error: Schema.Union([GmailError, EnvironmentAuthorizationError]),
+});
+
+const WsGmailCompleteConnectRpc = Rpc.make(WS_METHODS.gmailCompleteConnect, {
+  payload: GmailCompleteConnectInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([GmailError, EnvironmentAuthorizationError]),
+});
+
+const WsGmailDisconnectRpc = Rpc.make(WS_METHODS.gmailDisconnect, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({}),
+  error: Schema.Union([GmailError, EnvironmentAuthorizationError]),
+});
+
 const WsTeamLedgerRpc = Rpc.make(WS_METHODS.teamLedger, {
   payload: Schema.Struct({}),
   success: TeamLedgerSnapshot,
@@ -2412,6 +2443,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamCreateThreadRpc,
   WsAutonomySubscribeRpc,
   WsAutonomyRespondRpc,
+  WsGmailSubscribeStatusRpc,
+  WsGmailConnectRpc,
+  WsGmailCompleteConnectRpc,
+  WsGmailDisconnectRpc,
   WsTeamLedgerRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,

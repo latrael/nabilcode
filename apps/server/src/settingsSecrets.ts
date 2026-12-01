@@ -4,6 +4,7 @@ import {
   ClaudeSettings,
   CloudSpeechCredentials,
   CodexSettings,
+  GmailSettings,
   type ProviderInstanceConfig,
   type ServerSettings,
   type SettingsSecretValue,
@@ -38,6 +39,7 @@ const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const cabinetSecretFields = secretSettingsFields(CabinetSettings);
 const telegramSecretFields = secretSettingsFields(TelegramSettings);
+const gmailSecretFields = secretSettingsFields(GmailSettings);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
@@ -224,6 +226,11 @@ function mapSecretFieldGroups(
       telegramSecretFields,
       () => "telegram-bot-token",
     ) as ServerSettings["telegram"],
+    gmail: mapFields(
+      settings.gmail,
+      gmailSecretFields,
+      (field) => `gmail-${field}`,
+    ) as ServerSettings["gmail"],
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,

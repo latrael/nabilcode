@@ -62,6 +62,8 @@ import * as TeamHandoffService from "../team/TeamHandoffService.ts";
 import { CabinetToolkit } from "./toolkits/cabinet/tools.ts";
 import * as CabinetHandlers from "./toolkits/cabinet/handlers.ts";
 import { TelegramToolkit } from "./toolkits/telegram/tools.ts";
+import { GmailToolkit } from "./toolkits/gmail/tools.ts";
+import * as GmailHandlers from "./toolkits/gmail/handlers.ts";
 import * as TelegramHandlers from "./toolkits/telegram/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
@@ -1266,6 +1268,8 @@ const layerCabinetToolkit = toolkitRegistration(CabinetToolkit, CabinetHandlers.
 
 const layerTelegramToolkit = toolkitRegistration(TelegramToolkit, TelegramHandlers.layer);
 
+const layerGmailToolkit = toolkitRegistration(GmailToolkit, GmailHandlers.layer);
+
 export const layerAttachmentToolkit = toolkitRegistration(
   AttachmentToolkit,
   AttachmentHandlers.layer,
@@ -1315,6 +1319,7 @@ export const layerTools = Layer.mergeAll(
   layerProjectRegistration,
   layerCabinetToolkit,
   layerTelegramToolkit,
+  layerGmailToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
   layerUsageToolkit,
