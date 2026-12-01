@@ -17,7 +17,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -886,11 +885,11 @@ describe("team ledger actions", () => {
     {
       caller: {
         ...scope(),
-        thread: { ...scope().thread!, providerInstanceId: ProviderInstanceId.make("other") },
+        thread: { ...scope().thread!, providerInstanceId: ProviderInstanceId.make("codex") },
       },
-      code: "parent_not_active",
+      code: "capability_denied",
     },
-  ])("refuses team actions without active Lead authority ($code)", ({ caller, code }) => {
+  ])("refuses team actions without Lead authority ($code)", ({ caller, code }) => {
     const { calls, layer } = harness({});
     return Effect.gen(function* () {
       const service = yield* TeamHandoffService.TeamHandoffService;
