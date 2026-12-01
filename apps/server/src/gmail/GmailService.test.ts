@@ -181,6 +181,7 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
             },
           ],
           recentlyDone: [],
+          recentDecisions: [],
         }),
       }),
     ),
