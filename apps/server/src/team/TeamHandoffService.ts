@@ -41,6 +41,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { TEAM_DECISION_MESSAGE_PREFIX } from "./TeamLedger.ts";
+import { externalHandoff } from "../gmail/gmailMessages.ts";
 import * as TeamService from "./TeamService.ts";
 
 export const TeamAssignment = Schema.Struct({
@@ -329,6 +330,12 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "invalid_request",
             `No team member "${assignment.member}". Members: ${team.members.map((entry) => entry.id).join(", ") || "none"}.`,
+          );
+        }
+        if (member.role === "external") {
+          return yield* failure(
+            "invalid_request",
+            `${member.label} runs outside T3. To hand it work, ${externalHandoff(member.id, current.gmail.account)}.`,
           );
         }
         if (caller.kind === "project-lead") {

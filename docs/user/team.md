@@ -1,6 +1,6 @@
 # Team
 
-The team is a roster of named members you set up in **Settings → Team**. Each member has a role (Lead, Builder, Research, or Runner), instructions, and an ordered list of models.
+The team is a roster of named members you set up in **Settings → Team**. Each member has a role (Lead, Builder, Research, or Runner), instructions, and an ordered list of models. An External member, such as a Grok automation, works outside T3 and trades email with the team instead; see [Gmail](gmail.md#grok-and-other-external-members).
 
 ## Set up a roster
 

@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { NodeId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,8 +11,10 @@ import * as Stream from "effect/Stream";
 import * as AutonomyPolicy from "../autonomy/AutonomyPolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamLedger from "../team/TeamLedger.ts";
 import * as GmailApi from "./GmailApi.ts";
 import * as GmailService from "./GmailService.ts";
+import { parseTaskTag } from "./gmailMessages.ts";
 
 const OWNER = "owner@example.test";
 const TEAM = ThreadId.make("team-thread");
@@ -32,6 +34,10 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
   readonly teamThreadId?: string;
   readonly inbox?: ReadonlyArray<string>;
   readonly receipts?: ReadonlyArray<string>;
+  /** Headers of inbox messages by id; others come from Ann. */
+  readonly headers?: Readonly<Record<string, Record<string, string>>>;
+  readonly withGrok?: boolean;
+  readonly teamStatusEmail?: boolean;
 }) {
   const decision = yield* Deferred.make<"allow" | "deny">();
   const asked = yield* Deferred.make<AutonomyPolicy.GatedAction>();
@@ -39,6 +45,9 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
   const sent: Array<string> = [];
   const queries: Array<string> = [];
   const posted: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+  const drafts: Array<string> = [];
+  const inboxMessage = (id: string) =>
+    message(id, options.headers?.[id] ?? { From: "Ann <ann@acme.test>", Subject: `About ${id}` });
   const draft = message("draft-message", {
     To: options.to ?? "boss@acme.test",
     Subject: "Quarterly",
@@ -53,8 +62,33 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
           refreshToken: "refresh-token",
           account: OWNER,
           connectedAt: "1970-01-01T00:00:00.000Z",
+          teamStatusEmail: options.teamStatusEmail === true,
         },
-        team: { threadId: options.teamThreadId ?? TEAM },
+        team: {
+          threadId: options.teamThreadId ?? TEAM,
+          members: [
+            {
+              id: "lead",
+              label: "Lead",
+              role: "lead",
+              instructions: "",
+              chain: [{ instanceId: ProviderInstanceId.make("claude"), model: "opus" }],
+              unattended: true,
+            },
+            ...(options.withGrok === true
+              ? [
+                  {
+                    id: "grok",
+                    label: "Grok",
+                    role: "external" as const,
+                    instructions: "",
+                    chain: [],
+                    unattended: true,
+                  },
+                ]
+              : []),
+          ],
+        },
       }),
     ),
     Layer.provide(
@@ -64,11 +98,34 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
         sendDraft: (_token, id) =>
           Effect.sync(() => sent.push(id)).pipe(Effect.as({ id: "sent-1", threadId: "t-1" })),
         listMessages: (_token, input) =>
-          Effect.sync(() => queries.push(input.query)).pipe(
-            Effect.as((options.inbox ?? []).map((id) => ({ id, threadId: `thread-${id}` }))),
-          ),
-        getMessage: (_token, id) =>
-          Effect.succeed(message(id, { From: "Ann <ann@acme.test>", Subject: `About ${id}` })),
+          Effect.sync(() => {
+            queries.push(input.query);
+            // The status search finds what this test already sent.
+            if (input.query.startsWith("from:me")) {
+              return sent.map((id) => ({ id, threadId: id }));
+            }
+            return (options.inbox ?? []).map((id) => ({ id, threadId: `thread-${id}` }));
+          }),
+        getMessage: (_token, id) => Effect.succeed(inboxMessage(id)),
+        getThread: (_token, threadId) => {
+          const id = threadId.replace(/^thread-/u, "");
+          const base = inboxMessage(id);
+          return Effect.succeed([
+            {
+              ...base,
+              payload: {
+                ...base.payload,
+                mimeType: "text/plain",
+                body: { data: Buffer.from(`Full result for ${id}`).toString("base64url") },
+              },
+            },
+          ]);
+        },
+        createDraft: (_token, input) =>
+          Effect.sync(() => {
+            drafts.push(Buffer.from(input.raw, "base64url").toString("utf8"));
+            return { id: `draft-${drafts.length}`, messageId: "m" };
+          }),
       }),
     ),
     Layer.provide(
@@ -105,9 +162,32 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
         sendToThread: (input) => Effect.sync(() => posted.push(input)).pipe(Effect.as({} as never)),
       }),
     ),
+    Layer.provide(
+      Layer.mock(TeamLedger.TeamLedger)({
+        ledger: Effect.succeed({
+          teamThreadId: TEAM,
+          needsYou: [],
+          inFlight: [
+            {
+              taskId: NodeId.make("task-7"),
+              threadId: null,
+              title: "Research competitors",
+              memberId: "research",
+              memberLabel: "Research",
+              model: null,
+              projectId: null,
+              startedAt: null,
+              status: "running",
+            },
+          ],
+          recentlyDone: [],
+          recentDecisions: [],
+        }),
+      }),
+    ),
     Layer.provide(NodeCrypto.layer),
   );
-  return { decision, asked, approvals, sent, queries, posted, layer };
+  return { decision, asked, approvals, sent, queries, posted, drafts, layer };
 });
 
 it.effect("sends a draft to someone else only once the owner approves, and exactly once", () =>
@@ -237,4 +317,61 @@ it.each([
     redirectUri: "http://127.0.0.1:5000/auth/callback",
   });
   assert.include("error" in checked ? checked.error : "", expected);
+});
+
+it.effect("posts mail to an external member's plus-address as its result, linked to its task", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness({
+      withGrok: true,
+      inbox: ["r-2", "r-1"],
+      headers: {
+        "r-1": {
+          From: "Grok <noreply@grok.example>",
+          To: "owner+grok@example.test",
+          Subject: "Re: [grok:task-7] Find competitors",
+        },
+        "r-2": {
+          From: "Owner <owner@example.test>",
+          "Delivered-To": "owner+grok@example.test",
+          Subject: "[grok:unknown-9] Done",
+        },
+      },
+    });
+    yield* GmailService.GmailService.pipe(
+      Effect.flatMap((gmail) => gmail.checkInbox),
+      Effect.provide(harness.layer),
+    );
+    assert.include(harness.queries[0] ?? "", "OR to:owner+grok@example.test");
+    const [linked, unlinked] = harness.posted;
+    assert.isTrue(linked?.untrusted);
+    assert.include(linked?.text ?? "", "Result from Grok (external member)");
+    assert.include(linked?.text ?? "", 'ledger task "Research competitors" (research)');
+    assert.include(linked?.text ?? "", "Full result for r-1");
+    assert.isTrue(unlinked?.untrusted);
+    assert.include(unlinked?.text ?? "", "Task: unknown-9 (no matching ledger task).");
+  }),
+);
+
+it.effect("emails external members the team status at most once a day", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness({ withGrok: true, teamStatusEmail: true });
+    yield* Effect.gen(function* () {
+      const gmail = yield* GmailService.GmailService;
+      yield* gmail.checkInbox;
+      yield* gmail.checkInbox;
+    }).pipe(Effect.provide(harness.layer));
+    assert.lengthOf(harness.drafts, 1);
+    assert.include(harness.drafts[0] ?? "", "To: owner@example.test");
+    assert.include(harness.drafts[0] ?? "", "Subject: [grok:status] Team status");
+    assert.deepEqual(harness.sent, ["draft-1"]);
+  }),
+);
+
+it.each([
+  ["[grok:task-7] Research", "task-7"],
+  ["Re: Fwd: [GROK:abc_1] done", "abc_1"],
+  ["[grok-2:task] other member", undefined],
+  ["no tag at all", undefined],
+])("reads the task tag in %j", (subject, expected) => {
+  assert.equal(parseTaskTag(subject, "grok"), expected);
 });

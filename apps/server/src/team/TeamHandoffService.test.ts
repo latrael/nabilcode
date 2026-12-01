@@ -96,6 +96,7 @@ const members: ReadonlyArray<TeamMember> = [
     chain: [target("antigravity", "gemini-4-neon")],
     unattended: false,
   },
+  { id: "grok", label: "Grok", role: "external", instructions: "", chain: [], unattended: true },
 ];
 
 const provider = (instanceId: string, usedPercent?: number): ServerProvider => ({
@@ -635,6 +636,13 @@ describe("TeamHandoffService.assign", () => {
       code: "capability_denied",
     },
     {
+      name: "an external member, which is reached by email",
+      caller: teamThreadId,
+      assignments: [{ member: "grok", task: "Look it up." }],
+      scheduled: false,
+      code: "invalid_request",
+    },
+    {
       name: "a project lead from a member that is not a lead",
       caller: teamThreadId,
       assignments: [
@@ -819,6 +827,18 @@ describe("team ledger actions", () => {
         .updateTask(scope(), { action: "reassign", taskId: memberTaskId, member: "research" })
         .pipe(Effect.flip);
       assert.equal(refused.code, "capability_denied");
+      assert.isEmpty(calls);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("refuses to reassign to an external member and cancels nothing", () => {
+    const { calls, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const refused = yield* service
+        .updateTask(scope(), { action: "reassign", taskId: memberTaskId, member: "grok" })
+        .pipe(Effect.flip);
+      assert.equal(refused.code, "invalid_request");
       assert.isEmpty(calls);
     }).pipe(Effect.provide(layer));
   });

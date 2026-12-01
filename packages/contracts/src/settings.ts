@@ -1401,10 +1401,19 @@ export const GmailSettings = Schema.Struct({
   /** When the account connected; mail from before it never reaches the team. */
   connectedAt: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   filter: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_GMAIL_FILTER))),
+  /** Email external members the team status once a day, as context they can't read otherwise. */
+  teamStatusEmail: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type GmailSettings = typeof GmailSettings.Type;
 
-export const TeamMemberRole = Schema.Literals(["lead", "builder", "research", "runner"]);
+/** `external` is an agent outside T3, such as a Grok automation, reached by email. */
+export const TeamMemberRole = Schema.Literals([
+  "lead",
+  "builder",
+  "research",
+  "runner",
+  "external",
+]);
 export type TeamMemberRole = typeof TeamMemberRole.Type;
 
 const TEAM_RESERVE_PERCENT = 85;
@@ -1415,11 +1424,18 @@ export const TeamMember = Schema.Struct({
   label: TrimmedNonEmptyString,
   role: TeamMemberRole,
   instructions: Schema.String,
-  /** Targets in order of preference; later entries stand in when earlier ones are unavailable. */
-  chain: Schema.NonEmptyArray(TeamTarget),
+  /**
+   * Targets in order of preference; later entries stand in when earlier ones are unavailable.
+   * Empty only for an external member, which runs nowhere in T3.
+   */
+  chain: Schema.Array(TeamTarget),
   /** Whether the app may pick this member on its own, with no user present. */
   unattended: Schema.Boolean,
-});
+}).check(
+  Schema.makeFilter((member) => (member.role === "external") === (member.chain.length === 0), {
+    expected: "a model chain for every member except an external one",
+  }),
+);
 export type TeamMember = typeof TeamMember.Type;
 
 export const TeamSettings = Schema.Struct({
@@ -1572,6 +1588,7 @@ export const ServerSettings = Schema.Struct({
         account: "",
         connectedAt: "",
         filter: DEFAULT_GMAIL_FILTER,
+        teamStatusEmail: false,
       }),
     ),
   ),
@@ -2069,6 +2086,7 @@ export const ServerSettingsPatch = Schema.Struct({
       account: Schema.optionalKey(TrimmedString),
       connectedAt: Schema.optionalKey(TrimmedString),
       filter: Schema.optionalKey(TrimmedString),
+      teamStatusEmail: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   team: Schema.optionalKey(

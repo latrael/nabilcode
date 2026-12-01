@@ -29,3 +29,16 @@ Every few minutes T3 checks your inbox and posts each new message to the Team th
 The filter on the Gmail page picks which mail counts, in Gmail search syntax. By default it skips Promotions, Updates and Social. Mail you sent yourself is skipped, and so is anything from before you connected.
 
 Without a Team thread, new mail has nowhere to go, and the Gmail page says so. Create one in **Settings → Team**.
+
+## Grok and other external members
+
+An agent that lives outside T3, such as a Grok Automation or a Grok Bot bot, can join the team by email. Grok has no API for this, so email is the bridge.
+
+1. In **Settings → Team**, add a member with the **External** role, for example with the handle `grok`. It has no models.
+2. In **Settings → Gmail**, under **Team members by email**, copy the setup text for that member and follow it in Grok. It uses your plus-address, such as `you+grok@gmail.com`, for results.
+
+The Lead hands work to the member by emailing your own address with a tag such as `[grok:research-1]` in the subject. Because that mail only reaches you, it goes out without asking, as long as the Lead isn't working from outside input. Your Grok Automation triggers on the tag and emails its result to the plus-address. T3 posts each result to the Team thread as coming from Grok, marked as outside input. When the tag matches a task in the team's ledger, the post names that task.
+
+Grok can't read the team's ledger. Turn on **Daily team status email** to send it a short status once a day, tagged `[grok:status]`. You can also use that email to trigger a recurring Automation.
+
+Grok Bot bots can't be triggered by email. Tell each bot once to email its results to the plus-address, and give it work in the Grok app yourself.

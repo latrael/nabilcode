@@ -2021,6 +2021,19 @@ describe("team strip and scheduled targets", () => {
     );
   });
 
+  it("leaves an external member out of the strip and refuses to schedule it", () => {
+    const external = {
+      ...member("grok", true),
+      role: "external" as const,
+      chain: [],
+    };
+    const withExternal = { ...team(), members: [...team().members, external] };
+    expect(teamMemberUsage(withExternal, [codexUsed(40), antigravity], now)).toHaveLength(2);
+    expect(
+      selectScheduledTeamTarget(withExternal, "grok", [codexUsed(40), antigravity], now),
+    ).toMatchObject({ type: "refused", message: expect.stringMatching(/runs outside T3/) });
+  });
+
   it.each([
     ["a member not marked unattended", team(), "research", /not marked unattended/],
     ["an unknown member", team(), "ghost", /No team member/],

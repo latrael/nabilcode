@@ -20,7 +20,7 @@ export type TeamIssue =
   | { readonly kind: "chain-empty"; readonly memberId: string }
   | { readonly kind: "lead-count"; readonly count: number };
 
-/** What stops the roster from working: bad or repeated handles, an empty chain, not exactly one Lead. */
+/** What stops the roster from working: bad or repeated handles, an empty chain outside an external member, not exactly one Lead. */
 export function validateTeam(
   members: ReadonlyArray<
     Pick<TeamMember, "id" | "role"> & { readonly chain: ReadonlyArray<unknown> }
@@ -35,7 +35,9 @@ export function validateTeam(
       issues.push({ kind: "handle-duplicate", memberId: member.id });
     }
     seen.add(member.id);
-    if (member.chain.length === 0) issues.push({ kind: "chain-empty", memberId: member.id });
+    if (member.chain.length === 0 && member.role !== "external") {
+      issues.push({ kind: "chain-empty", memberId: member.id });
+    }
   }
   const leads = members.filter((member) => member.role === "lead").length;
   if (leads !== 1) issues.push({ kind: "lead-count", count: leads });
@@ -75,6 +77,7 @@ export const TEAM_ROLE_LABELS: Readonly<Record<TeamMemberRole, string>> = {
   builder: "Builder",
   research: "Research",
   runner: "Runner",
+  external: "External (email)",
 };
 
 const REASONING_OPTION_ID = /effort|thought|thinking|reasoning/i;
