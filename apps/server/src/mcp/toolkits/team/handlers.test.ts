@@ -49,6 +49,7 @@ const snapshot = {
   needsYou: [],
   inFlight: [],
   recentlyDone: [],
+  recentDecisions: [],
 };
 
 const target = (instanceId: string, model: string) => ({

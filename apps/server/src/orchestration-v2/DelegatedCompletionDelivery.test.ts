@@ -158,7 +158,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );
@@ -5469,12 +5469,38 @@ const finishRun = (input: {
   readonly parentThreadId: ThreadId;
   readonly taskId: NodeId;
   readonly now: DateTime.Utc;
+  readonly result?: string;
 }) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const afterSequence = yield* sink.latestSequence();
     yield* sink.write({
       events: [
+        ...(input.result === undefined
+          ? []
+          : [
+              {
+                id: EventId.make(`event:team-result:${input.run.id}`),
+                type: "message.updated" as const,
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                occurredAt: input.now,
+                payload: {
+                  id: MessageId.make(`message:team-result:${input.run.id}`),
+                  threadId: input.run.threadId,
+                  runId: input.run.id,
+                  nodeId: null,
+                  role: "assistant" as const,
+                  text: input.result,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent" as const,
+                  creationSource: "server" as const,
+                  createdAt: input.now,
+                  updatedAt: input.now,
+                },
+              },
+            ]),
         {
           ...runEvent({
             threadId: input.run.threadId,
@@ -5501,42 +5527,46 @@ const finishRun = (input: {
   });
 
 it.layer(layerTest)("team tasks", (it) => {
-  it.effect("a team task runs in another project once, and its result wakes the Lead", () =>
+  it.effect.each([true, false])("delivers team results with Cabinet %s", (cabinetEnabled) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ cabinet: { enabled: cabinetEnabled } });
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const projects = yield* ProjectService.ProjectService;
       const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
-      const threadId = ThreadId.make("team-lead");
-      const runId = RunId.make("team-lead-run");
-      const rootNodeId = NodeId.make("team-lead-root");
-      const memberProjectId = ProjectId.make("team-member-project");
+      const threadId = ThreadId.make(`team-lead-${cabinetEnabled}`);
+      const runId = RunId.make(`team-lead-run-${cabinetEnabled}`);
+      const rootNodeId = NodeId.make(`team-lead-root-${cabinetEnabled}`);
+      const memberProjectId = ProjectId.make(`team-member-project-${cabinetEnabled}`);
       yield* seedParentWithTerminalTask({
         threadId,
-        projectId: ProjectId.make("team-lead-project"),
+        projectId: ProjectId.make(`team-lead-project-${cabinetEnabled}`),
         runId,
         rootNodeId,
-        taskId: NodeId.make("team-earlier-task"),
+        taskId: NodeId.make(`team-earlier-task-${cabinetEnabled}`),
         deliveryState: "acknowledged",
         completionWake: "always",
         now,
       });
       yield* sink.write({ events: [rootNodeEvent(threadId, runId, rootNodeId, now)] });
       yield* projects.create({
-        commandId: CommandId.make("command:team-member-project"),
+        commandId: CommandId.make(`command:team-member-project-${cabinetEnabled}`),
         projectId: memberProjectId,
         title: "Member project",
-        workspaceRoot: "/workspace/team-member-project",
+        workspaceRoot: `/workspace/team-member-project-${cabinetEnabled}`,
       });
       const request = {
         type: "delegated_task.request" as const,
         createdBy: "agent" as const,
         creationSource: "mcp" as const,
-        commandId: CommandId.make("team-assign-builder"),
+        commandId: CommandId.make(`team-assign-builder-${cabinetEnabled}`),
         parentThreadId: threadId,
         parentRunId: runId,
         parentNodeId: rootNodeId,
         task: "Fix the failing test",
+        title: "Fix the test",
         modelSelection,
         runtimeMode: "full-access" as const,
         interactionMode: "default" as const,
@@ -5571,10 +5601,57 @@ it.layer(layerTest)("team tasks", (it) => {
           },
         ],
       });
-      yield* finishRun({ run: child.runs[0]!, parentThreadId: threadId, taskId: task.id, now });
+      yield* finishRun({
+        run: child.runs[0]!,
+        parentThreadId: threadId,
+        taskId: task.id,
+        now,
+        result: "The test now uses a stable fixture.",
+      });
       const woken = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(woken.subagents.find((entry) => entry.id === task.id)?.result);
       assert.deepEqual(woken.runs[0]?.delegatedCompletion?.delivery?.taskIds, [task.id]);
+      const effects = yield* outbox.listByCommandId(
+        CommandId.make(`command:team-task-memory:${task.id}`),
+      );
+      assert.deepEqual(
+        effects.map(({ request }) => request),
+        cabinetEnabled
+          ? [
+              {
+                type: "team-task.propose-memory",
+                taskId: task.id,
+                title: "Fix the test",
+                text: "The test now uses a stable fixture.",
+              },
+            ]
+          : [],
+      );
+
+      const followUp = {
+        type: "message.dispatch" as const,
+        commandId: CommandId.make(`team-reopen-${cabinetEnabled}`),
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        threadId: task.childThreadId!,
+        senderThreadId: threadId,
+        messageId: MessageId.make(`message:team-reopen-${cabinetEnabled}`),
+        text: "Cover the empty fixture too.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" as const },
+      };
+      yield* orchestrator.dispatch(followUp);
+      yield* orchestrator.dispatch(followUp);
+      const reopened = (yield* orchestrator.getThreadProjection(threadId)).subagents.filter(
+        (candidate) => candidate.id !== task.id && candidate.team?.memberId === "builder",
+      );
+      assert.lengthOf(reopened, 1);
+      assert.include(reopened[0], {
+        childThreadId: task.childThreadId,
+        status: "running",
+        prompt: followUp.text,
+      });
     }),
   );
 

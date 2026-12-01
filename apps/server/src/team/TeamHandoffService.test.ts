@@ -15,6 +15,7 @@ import {
   type TeamMember,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -45,6 +48,7 @@ const projectLeadThreadId = ThreadId.make("thread:project-lead");
 const helperThreadId = ThreadId.make("thread:helper");
 const memberThreadId = ThreadId.make("thread:member");
 const userMessageId = MessageId.make("message:user");
+const memberTaskId = NodeId.make("task:member");
 const checkedAt = "2026-09-03T11:00:00.000Z";
 const home = EnvironmentId.make("environment:team");
 const pc = EnvironmentId.make("environment:pc");
@@ -129,12 +133,16 @@ const harness = (options: {
   readonly codexUsedPercent?: number;
   readonly scheduled?: boolean;
   readonly untrusted?: boolean;
+  readonly taskUntrusted?: boolean;
   readonly blockCodex?: boolean;
   readonly codexDisabledInMemberProject?: boolean;
   readonly pcStatus?: "reachable" | "unreachable" | "expired";
   readonly pcOnly?: boolean;
+  readonly taskProjectId?: ProjectId;
 }) => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  const calls: Array<string> = [];
+  const followUps: Array<unknown> = [];
   const thread = (
     id: ThreadId,
     projectId: ProjectId,
@@ -148,6 +156,7 @@ const harness = (options: {
       id,
       projectId,
       worktreePath: null,
+      deletedAt: null,
       runtimeMode: "full-access",
       interactionMode: "default",
       lineage: {
@@ -226,13 +235,15 @@ const harness = (options: {
         projectLeadThreadId,
         RunId.make("run:member"),
         MessageId.make("message:member"),
-        { creationSource: "mcp" },
+        options.taskUntrusted === true
+          ? { creationSource: "mcp", untrusted: true }
+          : { creationSource: "mcp" },
       ),
     ],
   ]);
   const layer = TeamHandoffService.layer.pipe(
     Layer.provide(TeamService.layer.pipe(Layer.provide(UsageAwareness.layer))),
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -282,22 +293,41 @@ const harness = (options: {
           ]),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: (threadId) =>
+          getThreadRecords: (threadId, _fields, filter) =>
             Effect.succeed(
-              (records.get(threadId) ??
-                thread(
-                  threadId,
-                  leadProjectId,
-                  null,
-                  RunId.make("run:other"),
-                  MessageId.make("message:other"),
-                  { creationSource: "web" },
-                )) as never,
+              (filter?.subagentReassignedFrom !== undefined
+                ? {
+                    subagents: dispatched.flatMap((command) =>
+                      command.type === "delegated_task.request" &&
+                      command.parentThreadId === threadId &&
+                      command.team?.reassignedFrom === filter.subagentReassignedFrom
+                        ? [
+                            {
+                              id: NodeId.make(`task:${command.commandId}`),
+                              childThreadId: ThreadId.make(`child:${command.commandId}`),
+                              team: command.team,
+                              providerInstanceId: command.modelSelection.instanceId,
+                              modelSelection: command.modelSelection,
+                            },
+                          ]
+                        : [],
+                    ),
+                  }
+                : (records.get(threadId) ??
+                  thread(
+                    threadId,
+                    leadProjectId,
+                    null,
+                    RunId.make("run:other"),
+                    MessageId.make("message:other"),
+                    { creationSource: "web" },
+                  ))) as never,
             ),
           hasReceipt: () => Effect.succeed(false),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command);
+              calls.push(command.type);
               const id = NodeId.make(`task:${command.commandId}`);
               return {
                 sequence: dispatched.length,
@@ -314,6 +344,52 @@ const harness = (options: {
                   },
                 ],
               } as never;
+            }),
+        }),
+        Layer.mock(ProjectionStoreV2.ProjectionStoreV2)({
+          getThreadShell: (threadId) =>
+            Effect.succeed((records.get(threadId)?.thread ?? null) as never),
+          getSubagent: (id) =>
+            Effect.succeed(
+              id === memberTaskId
+                ? ({
+                    id,
+                    threadId: projectLeadThreadId,
+                    childThreadId: memberThreadId,
+                    origin: "app_owned",
+                    team: { memberId: "builder" },
+                    prompt: "Write the code and run the tests.\n\nFix login.",
+                    title: "Login bug",
+                    projectId: options.taskProjectId,
+                    completedAt: DateTime.makeUnsafe(checkedAt),
+                    result: "Login fixed.",
+                  } as never)
+                : undefined,
+            ),
+        }),
+        Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({
+          cancelTask: (caller, input) =>
+            Effect.sync(() => {
+              calls.push(
+                `cancel:${caller.thread?.threadId}:${input.taskParentThreadId}:${input.taskId}`,
+              );
+              return { taskId: input.taskId, status: "cancel_requested" };
+            }),
+          sendToThread: (caller, input, owner) =>
+            Effect.sync(() => {
+              calls.push(
+                `send:${caller.thread?.threadId}:${owner?.parentThreadId}:${input.threadId}:${input.mode}:${input.message}`,
+              );
+              followUps.push(owner);
+              return {
+                threadId: input.threadId,
+                link: "thread-link",
+                messageId: userMessageId,
+                runId: RunId.make("run:follow-up"),
+                taskId: NodeId.make("task:follow-up"),
+                status: "queued",
+                delivery: "queued",
+              };
             }),
         }),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -353,7 +429,7 @@ const harness = (options: {
       ),
     ),
   );
-  return { dispatched, layer };
+  return { calls, dispatched, followUps, layer };
 };
 
 const requests = (commands: ReadonlyArray<OrchestrationV2ServerCommand>) =>
@@ -396,6 +472,7 @@ describe("TeamHandoffService.assign", () => {
         assert.deepEqual(builder?.type === "delegated_task.request" && builder.team, {
           memberId: "builder",
           role: "builder",
+          assignmentOffset: "Write the code and run the tests.\n\n".length,
         });
         assert.include(research, { task: "Find how sessions expire." });
         assert.notProperty(research, "projectId");
@@ -432,6 +509,7 @@ describe("TeamHandoffService.assign", () => {
         assert.deepEqual(request?.type === "delegated_task.request" && request.team, {
           memberId: "builder",
           role: "builder",
+          assignmentOffset: "Write the code and run the tests.\n\n".length,
           fallbackFrom: target("codex", "gpt-6.1-sol"),
         });
         assert.deepEqual(
@@ -605,6 +683,10 @@ describe("TeamHandoffService.assign", () => {
           memberId: "lead",
           role: "lead",
           projectLead: true,
+          assignmentOffset:
+            request?.type === "delegated_task.request"
+              ? request.task.indexOf("Ship the export feature.")
+              : undefined,
         });
         const task = request?.type === "delegated_task.request" ? request.task : "";
         assert.include(task, 'You lead the team for project "App".');
@@ -655,4 +737,171 @@ describe("TeamHandoffService.assign", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+});
+
+describe("team ledger actions", () => {
+  it.effect("reassigns the original brief after checking the replacement", () => {
+    const { calls, dispatched, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const invalid = yield* service
+        .updateTask(scope(), {
+          action: "reassign",
+          taskId: memberTaskId,
+          member: "unknown",
+        })
+        .pipe(Effect.flip);
+      assert.equal(invalid.code, "invalid_request");
+      assert.deepEqual(calls, []);
+      const [result, retry] = yield* Effect.all(
+        [
+          service.updateTask(scope(), {
+            action: "reassign",
+            taskId: memberTaskId,
+            member: "research",
+          }),
+          service.updateTask(scope(), {
+            action: "reassign",
+            taskId: memberTaskId,
+            member: "research",
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(result.action === "reassign" && result.task.member, "research");
+      assert.deepEqual(retry, result);
+      assert.deepEqual(calls, [
+        `cancel:${teamThreadId}:${projectLeadThreadId}:${memberTaskId}`,
+        "delegated_task.request",
+      ]);
+      assert.include(requests(dispatched)[0], {
+        task: "Fix login.",
+        title: "Login bug",
+        projectId: memberProjectId,
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reopens in the same child thread and reports its follow-up task", () => {
+    const { calls, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const result = yield* service.updateTask(scope(), {
+        action: "reopen",
+        taskId: memberTaskId,
+        text: "Add a regression test.",
+      });
+      assert.equal(
+        result.action === "reopen" && result.followUp.taskId,
+        NodeId.make("task:follow-up"),
+      );
+      assert.deepEqual(calls, [
+        `send:${teamThreadId}:${projectLeadThreadId}:${memberThreadId}:queue:Add a regression test.`,
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps a task's untrusted input flags when it is reopened", () => {
+    const { followUps, layer } = harness({ taskUntrusted: true });
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      yield* service.updateTask(scope(), { action: "reopen", taskId: memberTaskId });
+      assert.deepEqual(followUps, [
+        { parentThreadId: projectLeadThreadId, unattended: true, untrusted: true },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("refuses to reassign untrusted work to a member that is not unattended", () => {
+    const { calls, layer } = harness({ taskUntrusted: true });
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const refused = yield* service
+        .updateTask(scope(), { action: "reassign", taskId: memberTaskId, member: "research" })
+        .pipe(Effect.flip);
+      assert.equal(refused.code, "capability_denied");
+      assert.isEmpty(calls);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("lets a project lead cancel its task through task_cancel", () => {
+    const { calls, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const result = yield* service.updateTask(scope(projectLeadThreadId), {
+        action: "cancel",
+        taskId: memberTaskId,
+      });
+      assert.deepEqual(result, {
+        action: "cancel",
+        task: { taskId: memberTaskId, status: "cancel_requested" },
+      });
+      assert.deepEqual(calls, [
+        `cancel:${projectLeadThreadId}:${projectLeadThreadId}:${memberTaskId}`,
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("refuses a project lead's task outside its project", () => {
+    const { calls, layer } = harness({ taskProjectId: leadProjectId });
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const refused = yield* service
+        .updateTask(scope(projectLeadThreadId), {
+          action: "cancel",
+          taskId: memberTaskId,
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused.code, "task_not_found");
+      assert.isEmpty(calls);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("posts decisions as retryable notes in the Team thread", () => {
+    const { dispatched, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const input = {
+        action: "decision" as const,
+        text: "Keep the login timeout at 30 seconds.",
+        clientRequestId: "decision-1",
+      };
+      const first = yield* service.updateTask(scope(projectLeadThreadId), input);
+      const retry = yield* service.updateTask(scope(projectLeadThreadId), input);
+      assert.deepEqual(first, retry);
+      assert.deepEqual(dispatched[0], dispatched[1]);
+      assert.include(dispatched[0], {
+        type: "message.post",
+        threadId: teamThreadId,
+        text: input.text,
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { caller: scope(helperThreadId), code: "capability_denied" },
+    { caller: scope(memberThreadId), code: "capability_denied" },
+    { caller: { ...scope(), thread: undefined }, code: "thread_credential_required" },
+    { caller: { ...scope(), capabilities: new Set<never>() }, code: "capability_denied" },
+    {
+      caller: {
+        ...scope(),
+        thread: { ...scope().thread!, providerInstanceId: ProviderInstanceId.make("other") },
+      },
+      code: "parent_not_active",
+    },
+  ])("refuses team actions without active Lead authority ($code)", ({ caller, code }) => {
+    const { calls, layer } = harness({});
+    return Effect.gen(function* () {
+      const service = yield* TeamHandoffService.TeamHandoffService;
+      const refused = yield* service
+        .updateTask(caller, {
+          action: "cancel",
+          taskId: memberTaskId,
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused.code, code);
+      assert.deepEqual(calls, []);
+    }).pipe(Effect.provide(layer));
+  });
 });

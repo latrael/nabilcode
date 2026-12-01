@@ -9925,6 +9925,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection: run.modelSelection,
       prompt: command.text,
       title: child.title,
+      ...(original.team === undefined
+        ? {}
+        : {
+            team: { ...original.team, assignmentOffset: 0, reassignedFrom: undefined },
+          }),
       completionWake: "always",
       completionDelivery: { state: "pending", observedByRunId: null },
       status: run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running",
@@ -14780,7 +14785,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: resultTransfer,
         },
       ];
-      yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
+      const proposeMemory =
+        task.team !== undefined &&
+        terminalStatus === "completed" &&
+        (result.turnItemId !== null || result.messageId !== null) &&
+        (yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.cabinet.enabled),
+          Effect.orElseSucceed(() => false),
+        ));
+      const proposalId = `team-task-memory:${task.id}`;
+      yield* writeSystemEvents(
+        completionEvents,
+        proposeMemory
+          ? [
+              {
+                id: `effect:${proposalId}`,
+                commandId: CommandId.make(`command:${proposalId}`),
+                threadId: childThreadId,
+                request: {
+                  type: "team-task.propose-memory",
+                  taskId: task.id,
+                  title: (task.title ?? childProjection.thread.title).slice(0, 120),
+                  text: result.text.trim().slice(0, 2_000),
+                },
+              },
+            ]
+          : [],
+        { updateDelegatedCompletionOnly: true },
+      );
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {

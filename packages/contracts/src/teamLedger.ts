@@ -1,6 +1,7 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NodeId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { IsoDateTime, MessageId, NodeId, ProjectId, ThreadId } from "./baseSchemas.ts";
 import { OrchestrationV2RuntimeRequest } from "./orchestrationV2.ts";
 
 export const TeamLedgerOutcome = Schema.Literals(["completed", "failed", "cancelled"]);
@@ -49,6 +50,9 @@ export const TeamLedgerSnapshot = Schema.Struct({
   inFlight: Schema.Array(TeamLedgerInFlight),
   /** Finished in the last 24 hours, newest first. */
   recentlyDone: Schema.Array(TeamLedgerDone),
+  recentDecisions: Schema.Array(
+    Schema.Struct({ messageId: MessageId, text: Schema.String, recordedAt: IsoDateTime }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type TeamLedgerSnapshot = typeof TeamLedgerSnapshot.Type;
 

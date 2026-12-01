@@ -13,6 +13,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
+import * as CabinetService from "../cabinet/CabinetService.ts";
 import {
   increment,
   metricAttributes,
@@ -117,6 +118,7 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const cabinet = yield* Effect.serviceOption(CabinetService.CabinetService);
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -701,6 +703,26 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "team-task.propose-memory":
+            return Option.isNone(cabinet)
+              ? Effect.void
+              : cabinet.value
+                  .proposeTeamTask({
+                    threadId: effect.threadId,
+                    taskId: effect.request.taskId,
+                    title: effect.request.title,
+                    text: effect.request.text,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new OrchestrationEffectExecutionError({
+                          effectId: effect.id,
+                          effectType: effect.request.type,
+                          cause,
+                        }),
+                    ),
+                  );
         }
       }),
     });

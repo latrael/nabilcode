@@ -926,6 +926,10 @@ export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChi
 export const OrchestrationV2TeamTask = Schema.Struct({
   memberId: TrimmedNonEmptyString,
   role: Schema.optional(TeamMemberRole),
+  /** Offset of the assignment in the prompt, after any roster instructions. */
+  assignmentOffset: Schema.optional(NonNegativeInt),
+  isolation: Schema.optional(Schema.Literals(["shared", "worktree"])),
+  reassignedFrom: Schema.optional(NodeId),
   /** The member leads a team in its project and may assign members there. */
   projectLead: Schema.optional(Schema.Literal(true)),
   fallbackFrom: Schema.optional(

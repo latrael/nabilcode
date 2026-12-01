@@ -1257,6 +1257,7 @@ const layerUsageToolkit = toolkitRegistration(UsageToolkit, UsageHandlers.layer)
 
 const layerTeamToolkit = toolkitRegistration(TeamToolkit, TeamHandlers.layer).pipe(
   Layer.provide(TeamHandoffService.layer),
+  Layer.provide(OrchestratorMcpService.layer),
 );
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);

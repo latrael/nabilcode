@@ -157,12 +157,14 @@ export class ProjectionStoreThreadNotFoundError extends Schema.TaggedError<Proje
 export class ProjectionStoreReadError extends Schema.TaggedError<ProjectionStoreReadError>()(
   "ProjectionStoreReadError",
   {
-    threadId: ThreadId,
+    threadId: Schema.optional(ThreadId),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `Failed to read orchestration projection for thread ${this.threadId}.`;
+    return this.threadId === undefined
+      ? "Failed to read orchestration projection."
+      : `Failed to read orchestration projection for thread ${this.threadId}.`;
   }
 }
 
@@ -372,6 +374,7 @@ export interface ProjectionRecordFilter {
   readonly subagentIds?: ReadonlyArray<NodeId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
+  readonly subagentReassignedFrom?: NodeId;
   readonly nodeIds?: ReadonlyArray<NodeId>;
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
@@ -537,6 +540,17 @@ export interface ProjectionStoreV2Shape {
     limit: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getSubagent: (
+    id: NodeId,
+  ) => Effect.Effect<OrchestrationV2Subagent | undefined, ProjectionStoreV2Error>;
+  readonly getRecentNotes: (
+    threadId: ThreadId,
+    input: {
+      readonly messageIdPrefix: string;
+      readonly since: DateTime.Utc;
+      readonly limit: number;
+    },
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ConversationMessage>, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -4136,6 +4150,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${filter?.subagentRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentRunIds)}))`}
+              ${filter?.subagentReassignedFrom === undefined ? sql`` : sql`AND json_extract(payload_json, '$.team.reassignedFrom') = ${filter.subagentReassignedFrom}`}
               ${
                 filter?.omitSettledSubagents === true
                   ? sql`AND subagent.rowid IN (${unsettledSubagentRowids(threadId)})`
@@ -6381,6 +6396,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       }>`SELECT COUNT(*) AS count FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}`.pipe(
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
+      );
+    const getSubagent: ProjectionStoreV2Shape["getSubagent"] = Effect.fn(
+      "ProjectionStore.getSubagent",
+    )(function* (id) {
+      const [row] = yield* sql<PayloadRow & { thread_id: string }>`
+          SELECT thread_id, payload_json FROM orchestration_v2_projection_subagents
+          WHERE subagent_id = ${id}
+        `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ cause })));
+      if (row === undefined) return undefined;
+      return yield* decodeSubagentPayload(row.payload_json).pipe(
+        Effect.mapError(controlReadError(ThreadId.make(row.thread_id))),
+      );
+    });
+    const getRecentNotes: ProjectionStoreV2Shape["getRecentNotes"] = (threadId, input) =>
+      sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${threadId} AND created_at >= ${DateTime.formatIso(input.since)}
+          AND role = 'user' AND run_id IS NULL
+          AND substr(message_id, 1, ${input.messageIdPrefix.length}) = ${input.messageIdPrefix}
+        ORDER BY created_at DESC, message_id DESC
+        LIMIT ${input.limit}
+      `.pipe(
+        Effect.mapError(controlReadError(threadId)),
+        Effect.flatMap(decodeRows(decodeMessagePayload, threadId)),
       );
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
@@ -9430,6 +9469,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
+      getSubagent: readOnReader(getSubagent),
+      getRecentNotes: readOnReader(getRecentNotes),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
