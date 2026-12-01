@@ -4,7 +4,6 @@ import {
   OrchestrationDispatchCommandError,
   OrchestratorMcpFailure,
   type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
   ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -20,6 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
+import { runProvenance } from "../autonomy/runProvenance.ts";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import { type McpInvocationScope, requireThreadScope } from "../mcp/McpInvocationContext.ts";
 import { dispatchFailure, unavailable } from "../mcp/threadAccess.ts";
@@ -31,9 +32,6 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TeamService from "./TeamService.ts";
-
-/** A Lead turn may follow wakes back this far to find who started it. */
-const MAX_WAKE_HOPS = 16;
 
 export const TeamAssignment = Schema.Struct({
   member: TrimmedNonEmptyString,
@@ -91,6 +89,7 @@ const stablePart = (value: string) => encodeURIComponent(value);
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const admission = yield* RunAdmission.RunAdmission;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -101,28 +100,6 @@ const make = Effect.gen(function* () {
 
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
   const records = threads.getThreadRecords;
-
-  // Wakes carry no source of their own, so a wake turn answers for the turn it woke from.
-  const startedUnattended = Effect.fn("TeamHandoffService.startedUnattended")(function* (
-    threadId: ThreadId,
-    run: OrchestrationV2Run,
-  ) {
-    let current = run;
-    for (let hop = 0; hop < MAX_WAKE_HOPS; hop++) {
-      const { messages } = yield* records(threadId, ["messages"], {
-        messageIds: [current.userMessageId],
-      });
-      const message = messages[0];
-      if (message === undefined) return false;
-      if (message.scheduledTaskId !== undefined) return true;
-      const wokeFrom = message.delegatedCompletion?.parentRunId;
-      if (wokeFrom === undefined) return message.creationSource === "server";
-      const { runs } = yield* records(threadId, ["runs"], { runIds: [wokeFrom] });
-      if (runs[0] === undefined) return false;
-      current = runs[0];
-    }
-    return false;
-  }, Effect.mapError(unavailable));
 
   const readRoster = teamService.roster.pipe(Effect.mapError(unavailable));
 
@@ -227,11 +204,19 @@ const make = Effect.gen(function* () {
         );
       }
       const parentNodeId = parentRun.rootNodeId;
-      // A project lead's turn answers for the Lead turn that started it.
-      const unattended =
-        (yield* startedUnattended(scope.thread.threadId, parentRun)) ||
-        (caller.kind === "project-lead" &&
-          (yield* startedUnattended(ThreadId.make(team.threadId), caller.leadRun)));
+      const provenance = yield* runProvenance(scope.thread.threadId, parentRun).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.mapError(unavailable),
+      );
+      const leadProvenance =
+        caller.kind === "project-lead"
+          ? yield* runProvenance(ThreadId.make(team.threadId), caller.leadRun).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.mapError(unavailable),
+            )
+          : undefined;
+      const unattended = provenance.unattended || leadProvenance?.unattended === true;
+      const untrusted = provenance.untrusted || leadProvenance?.untrusted === true;
       const providers = yield* registry.getProviders;
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());
@@ -299,6 +284,22 @@ const make = Effect.gen(function* () {
                     }),
                   ),
                 );
+          const blocked = new Set<(typeof member.chain)[number]>();
+          let admissionMessage: string | undefined;
+          if (unattended) {
+            for (const modelSelection of member.chain) {
+              const eligible = yield* admission
+                .check({ modelSelection, role: member.role })
+                .pipe(Effect.result);
+              if (eligible._tag === "Failure") {
+                if (eligible.failure._tag !== "RunAdmissionBlocked") {
+                  return yield* failure("orchestration_error", eligible.failure.message);
+                }
+                blocked.add(modelSelection);
+                admissionMessage ??= eligible.failure.message;
+              }
+            }
+          }
           const selected = selectTeamTarget(
             member,
             providers.map((provider) =>
@@ -307,9 +308,15 @@ const make = Effect.gen(function* () {
                 : { ...provider, enabled: false },
             ),
             now,
-            { thresholdPercent: team.reservePercent },
+            {
+              thresholdPercent: team.reservePercent,
+              eligible: (selection) => !blocked.has(selection),
+            },
           );
           if (selected.type !== "selected") {
+            if (blocked.size === member.chain.length && admissionMessage !== undefined) {
+              return yield* failure("provider_unavailable", admissionMessage);
+            }
             return yield* failure(
               "provider_unavailable",
               `${member.label} has no model with usage left${selected.nextResetAt === undefined ? "" : ` until ${selected.nextResetAt}`}.`,
@@ -370,9 +377,12 @@ const make = Effect.gen(function* () {
               interactionMode: parent.thread.interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               completionWake: "always" as const,
+              ...(untrusted ? { untrusted: true as const } : {}),
+              ...(unattended ? { unattended: true as const } : {}),
               ...(projectId === parent.thread.projectId ? {} : { projectId }),
               team: {
                 memberId: member.id,
+                role: member.role,
                 ...(assignment.asProjectLead === true ? { projectLead: true as const } : {}),
                 ...(selected.fellBackFrom === undefined
                   ? {}

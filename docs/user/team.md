@@ -45,3 +45,11 @@ The team keeps no separate task list: it reads the Team thread's tasks, and anyt
 - **Lead:** each turn in the Team thread starts with a short summary of the ledger, left out when it is empty. `t3_team_ledger` returns the full lists.
 - **Dashboard:** a Team section lists what needs you and what is in flight, each linking to its thread. It appears when there is something to show.
 - **Telegram:** while your Telegram thread is the Team thread, `/status` answers with the three groups instead of the thread's status.
+
+## Autonomy
+
+Open **Settings → Autonomy** to answer approval requests, see recent agent activity, and set limits on unattended work. T3 asks before an agent deletes a project or scheduled task through a T3 tool. You can answer in the app from a device with permission to manage the environment's settings, or from a linked Telegram account. In Telegram, `/audit` shows recent approvals and actions.
+
+During quiet hours, unattended runs can start only on free or local models you select, and proactive Telegram messages are silenced. The window uses the environment's local time. An empty model list pauses unattended starts during the window.
+
+Daily limits count unattended run starts by provider and team role and reset at local midnight. T3 checks the limits again when a run starts. The provider's own controls still govern commands and tools it runs directly.

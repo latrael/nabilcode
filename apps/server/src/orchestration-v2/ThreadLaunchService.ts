@@ -60,6 +60,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { runProvenance } from "../autonomy/runProvenance.ts";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -78,6 +79,8 @@ export type ThreadLaunchWorkspaceStrategy =
 export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly untrusted?: true;
+  readonly unattended?: true;
   readonly senderThreadId?: ThreadId;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -251,7 +254,20 @@ export const requestDelegatedTask = Effect.fn("ThreadLaunchService.requestDelega
     command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
   ) {
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const result = yield* threads.dispatch(command);
+    // Untrusted input the parent run took stays with the work it hands off.
+    const { runs } = yield* threads.getThreadRecords(command.parentThreadId, ["runs"], {
+      runIds: [command.parentRunId],
+    });
+    const parent = runs[0];
+    const provenance =
+      parent === undefined
+        ? { untrusted: true, unattended: true }
+        : yield* runProvenance(command.parentThreadId, parent);
+    const result = yield* threads.dispatch({
+      ...command,
+      ...(provenance.untrusted ? { untrusted: true } : {}),
+      ...(provenance.unattended ? { unattended: true } : {}),
+    });
     const taskEvent = result.storedEvents.find(
       (stored) =>
         stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
@@ -1311,6 +1327,8 @@ const make = Effect.gen(function* () {
                 ...(input.initialMessage.scheduledTaskId === undefined
                   ? {}
                   : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
+                ...(input.initialMessage.untrusted ? { untrusted: true as const } : {}),
+                ...(input.initialMessage.unattended ? { unattended: true as const } : {}),
                 ...(input.initialMessage.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: input.initialMessage.senderThreadId }),

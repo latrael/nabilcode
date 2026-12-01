@@ -67,6 +67,7 @@ export * from "./previewCapture.ts";
 export * from "./teamLedger.ts";
 export * from "./usage.ts";
 export * from "./scheduledTask.ts";
+export * from "./autonomy.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
 export * from "./rpc.ts";

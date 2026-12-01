@@ -116,6 +116,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   // Saves the Team thread in settings, as configuring the team does.
   [WS_METHODS.teamCreateThread]: AuthSettingsWriteScope,
+  [WS_METHODS.autonomySubscribe]: AuthOrchestrationReadScope,
+  // An approval can grant an action beyond the operator’s own capabilities.
+  [WS_METHODS.autonomyRespond]: AuthSettingsWriteScope,
   [WS_METHODS.teamLedger]: AuthOrchestrationReadScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,

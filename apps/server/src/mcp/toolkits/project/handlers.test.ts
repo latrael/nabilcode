@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as AutonomyPolicy from "../../../autonomy/AutonomyPolicy.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -913,7 +914,14 @@ it.effect("deleting a project through MCP also discards its clone record", () =>
     const dependencies = Layer.merge(
       harness.dependencies,
       Layer.mergeAll(
+        Layer.mock(AutonomyPolicy.AutonomyPolicy)({
+          requireApproval: () => Effect.void,
+          trace: () =>
+            Effect.succeed({ threadId: null, runId: null, unattended: true, untrusted: true }),
+          recordToolAction: () => Effect.void,
+        }),
         Layer.mock(Project.ProjectService)({
+          getById: (id) => Effect.succeedSome(deletedProject(id)),
           delete: (input) => Effect.succeed(deletedProject(input.projectId)),
         }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({

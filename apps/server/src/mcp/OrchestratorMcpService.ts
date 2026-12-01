@@ -108,6 +108,8 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { askOwner, autonomyPolicy } from "./autonomyGate.ts";
+import { runProvenance } from "../autonomy/runProvenance.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -1262,6 +1264,7 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const autonomy = yield* autonomyPolicy;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
@@ -2386,6 +2389,11 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* askOwner(autonomy, scope, {
+          kind: "delete",
+          summary: `Delete scheduled task "${existing.title}"`,
+          target: existing.id,
+        });
         yield* scheduledTasks
           .delete({ id: existing.id })
           .pipe(
@@ -3002,6 +3010,10 @@ const make = Effect.gen(function* () {
             "Thread creation requires an active run owned by this MCP provider session.",
           );
         }
+        const provenance = yield* runProvenance(parent.thread.id, parentRun).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+          Effect.mapError(threadManagementFailure),
+        );
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const key = yield* requestKey(input.clientRequestId);
@@ -3058,6 +3070,8 @@ const make = Effect.gen(function* () {
                 request.prompt === undefined
                   ? undefined
                   : {
+                      ...(provenance.untrusted ? { untrusted: true as const } : {}),
+                      ...(provenance.unattended ? { unattended: true as const } : {}),
                       senderThreadId: scope.thread.threadId,
                       messageId: stableMessageId({
                         scope,
@@ -3389,8 +3403,21 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const senderRun = parent && ThreadManagementService.latestActiveRun(parent);
+      const provenance =
+        parent === undefined || senderRun === undefined
+          ? { untrusted: true, unattended: true }
+          : yield* runProvenance(parent.thread.id, senderRun).pipe(
+              Effect.provideService(
+                ThreadManagementService.ThreadManagementService,
+                threadManagement,
+              ),
+              Effect.mapError(threadManagementFailure),
+            );
       const result = yield* threadManagement
         .sendToThread({
+          ...(provenance.untrusted ? { untrusted: true as const } : {}),
+          ...(provenance.unattended ? { unattended: true as const } : {}),
           projectId: target.thread.projectId,
           commandId: stableCommandId({
             scope,

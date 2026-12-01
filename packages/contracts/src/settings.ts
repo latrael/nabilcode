@@ -1415,6 +1415,46 @@ export const TeamSettings = Schema.Struct({
 });
 export type TeamSettings = typeof TeamSettings.Type;
 
+const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+
+/** Server local time. A start after the end spans midnight. */
+export const AutonomyQuietHours = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  start: ClockTime.pipe(Schema.withDecodingDefault(Effect.succeed("22:00"))),
+  end: ClockTime.pipe(Schema.withDecodingDefault(Effect.succeed("08:00"))),
+});
+export type AutonomyQuietHours = typeof AutonomyQuietHours.Type;
+
+const DEFAULT_AUTONOMY_QUIET_HOURS: AutonomyQuietHours = {
+  enabled: false,
+  start: "22:00",
+  end: "08:00",
+};
+
+const AutonomyRunCap = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const AutonomyQuietHoursModels = Schema.Array(
+  Schema.Struct({ instanceId: ProviderInstanceId, model: TrimmedNonEmptyString }),
+);
+const AutonomyDailyProviderRunCaps = Schema.Array(
+  Schema.Struct({ instanceId: ProviderInstanceId, maxRuns: AutonomyRunCap }),
+);
+const AutonomyDailyRoleRunCaps = Schema.Array(
+  Schema.Struct({ role: TeamMemberRole, maxRuns: AutonomyRunCap }),
+);
+
+export const AutonomySettings = Schema.Struct({
+  quietHours: AutonomyQuietHours.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AUTONOMY_QUIET_HOURS)),
+  ),
+  /** Only these provider/model pairs may start unattended runs during quiet hours. */
+  quietHoursModels: AutonomyQuietHoursModels.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  dailyProviderRunCaps: AutonomyDailyProviderRunCaps.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  dailyRoleRunCaps: AutonomyDailyRoleRunCaps.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type AutonomySettings = typeof AutonomySettings.Type;
+
 export type CabinetAgentToolsOffReason = "disabled" | "no-agent-token" | "offline";
 
 /** Why agents get no Cabinet MCP tools, or null when they do. */
@@ -1489,6 +1529,16 @@ export const ServerSettings = Schema.Struct({
   team: TeamSettings.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({ threadId: "", reservePercent: TEAM_RESERVE_PERCENT, members: [] }),
+    ),
+  ),
+  autonomy: AutonomySettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        quietHours: DEFAULT_AUTONOMY_QUIET_HOURS,
+        quietHoursModels: [],
+        dailyProviderRunCaps: [],
+        dailyRoleRunCaps: [],
+      }),
     ),
   ),
   speechModelId: Schema.String.pipe(
@@ -1968,6 +2018,20 @@ export const ServerSettingsPatch = Schema.Struct({
         Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
       ),
       members: Schema.optionalKey(Schema.Array(TeamMember)),
+    }),
+  ),
+  autonomy: Schema.optionalKey(
+    Schema.Struct({
+      quietHours: Schema.optionalKey(
+        Schema.Struct({
+          enabled: Schema.optionalKey(Schema.Boolean),
+          start: Schema.optionalKey(ClockTime),
+          end: Schema.optionalKey(ClockTime),
+        }),
+      ),
+      quietHoursModels: Schema.optionalKey(AutonomyQuietHoursModels),
+      dailyProviderRunCaps: Schema.optionalKey(AutonomyDailyProviderRunCaps),
+      dailyRoleRunCaps: Schema.optionalKey(AutonomyDailyRoleRunCaps),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

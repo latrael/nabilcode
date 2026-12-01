@@ -150,10 +150,14 @@ export function selectTeamTarget(
   member: Pick<TeamMember, "chain">,
   providers: readonly ServerProvider[],
   now: number,
-  options: { readonly thresholdPercent: number },
+  options: {
+    readonly thresholdPercent: number;
+    readonly eligible?: (selection: ModelSelection) => boolean;
+  },
 ): TeamTargetSelection {
   let nextResetAt: number | null = null;
   for (const [index, selection] of member.chain.entries()) {
+    if (options.eligible?.(selection) === false) continue;
     const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
     if (!isProviderSelectable(provider)) continue;
     if (hasUsageLeft(provider, selection.model, now, options.thresholdPercent)) {

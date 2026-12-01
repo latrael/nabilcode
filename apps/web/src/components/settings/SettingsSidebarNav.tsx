@@ -32,6 +32,7 @@ import {
   ServerIcon,
   Settings2Icon,
   ShieldCheckIcon,
+  ShieldHalfIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -111,6 +112,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/cabinet": LibraryIcon,
   "/settings/telegram": SendIcon,
   "/settings/team": UsersIcon,
+  "/settings/autonomy": ShieldHalfIcon,
   "/settings/maintenance": WrenchIcon,
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,

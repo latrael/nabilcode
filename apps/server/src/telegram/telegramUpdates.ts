@@ -1,4 +1,5 @@
 import type {
+  AutonomyAuditEntry,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
   ProviderApprovalDecision,
@@ -16,7 +17,7 @@ export const VOICE_SILENT = "Couldn't hear anything in that voice note.";
 const MAX_VOICE_SECONDS = 5 * 60;
 export const REQUEST_EXPIRED = "This request expired. Open nabilcode.";
 const HELP =
-  "Messages you send here go to your nabilcode thread. /threads picks the thread, /status shows what it is doing.";
+  "Messages you send here go to your nabilcode thread. /threads picks the thread, /status shows what it is doing, and /audit shows recent agent actions.";
 const MESSAGE_LIMIT = 4096;
 const MAX_PARTS = 3;
 const CONTINUED = "\n\n…continued in nabilcode";
@@ -28,6 +29,7 @@ export type TelegramAction =
   | { readonly type: "link-rejected"; readonly chatId: string }
   | { readonly type: "threads"; readonly chatId: string }
   | { readonly type: "status"; readonly chatId: string }
+  | { readonly type: "audit"; readonly chatId: string }
   | { readonly type: "send"; readonly chatId: string; readonly text: string }
   | { readonly type: "voice"; readonly chatId: string; readonly fileId: string }
   | {
@@ -40,7 +42,7 @@ export type TelegramAction =
     }
   | { readonly type: "callback-denied"; readonly callbackQueryId: string };
 
-const COMMAND = /^\/(link|threads|status|start|help)(?:@\S+)?(?:\s+([\s\S]*))?$/;
+const COMMAND = /^\/(link|threads|status|audit|start|help)(?:@\S+)?(?:\s+([\s\S]*))?$/;
 
 /** What the bridge does with one update. Only private chats are handled. */
 export function translateUpdate(
@@ -90,6 +92,8 @@ export function translateUpdate(
       return { type: "threads", chatId };
     case "status":
       return { type: "status", chatId };
+    case "audit":
+      return { type: "audit", chatId };
     case "start":
     case "help":
       return { type: "reply", chatId, text: HELP };
@@ -193,4 +197,33 @@ export function requestPrompt(
     };
   }
   return { text: `${threadTitle} needs your input. Answer this in nabilcode.`, choices: [] };
+}
+
+/** How an approval the autonomy policy holds reads in Telegram. */
+export function approvalPrompt(
+  entry: Pick<AutonomyAuditEntry, "summary" | "target" | "untrusted">,
+  threadTitle: string | undefined,
+): string {
+  return [
+    threadTitle === undefined ? "An agent needs approval." : `${threadTitle} needs approval.`,
+    entry.summary,
+    entry.target === "" ? undefined : `Target: ${entry.target}`,
+    entry.untrusted
+      ? "Started from untrusted input (a webhook, email or outside agent)."
+      : undefined,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n\n");
+}
+
+export function auditText(entries: ReadonlyArray<AutonomyAuditEntry>): string {
+  return entries.length === 0
+    ? "No agent actions or approvals recorded yet."
+    : [
+        "Recent agent activity",
+        ...entries.slice(0, 10).map((entry) => {
+          const summary = entry.summary.replaceAll(/\s+/g, " ").slice(0, 160);
+          return `• ${entry.createdAt.slice(0, 16).replace("T", " ")} UTC · ${entry.status} · ${summary}`;
+        }),
+      ].join("\n");
 }

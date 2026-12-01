@@ -39,6 +39,12 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import {
+  AutonomyAuditError,
+  AutonomyRespondInput,
+  AutonomyRespondResult,
+  AutonomySnapshot,
+} from "./autonomy.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -448,6 +454,9 @@ export const WS_METHODS = {
 
   teamCreateThread: "team.createThread",
   teamLedger: "team.ledger",
+
+  autonomySubscribe: "autonomy.subscribe",
+  autonomyRespond: "autonomy.respond",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1583,6 +1592,20 @@ const WsTeamCreateThreadRpc = Rpc.make(WS_METHODS.teamCreateThread, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+// Approvals agents wait on and what unattended runs did, newest first, live.
+const WsAutonomySubscribeRpc = Rpc.make(WS_METHODS.autonomySubscribe, {
+  payload: Schema.Struct({}),
+  success: AutonomySnapshot,
+  error: Schema.Union([AutonomyAuditError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsAutonomyRespondRpc = Rpc.make(WS_METHODS.autonomyRespond, {
+  payload: AutonomyRespondInput,
+  success: AutonomyRespondResult,
+  error: Schema.Union([AutonomyAuditError, EnvironmentAuthorizationError]),
+});
+
 const WsTeamLedgerRpc = Rpc.make(WS_METHODS.teamLedger, {
   payload: Schema.Struct({}),
   success: TeamLedgerSnapshot,
@@ -2369,6 +2392,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsTeamCreateThreadRpc,
+  WsAutonomySubscribeRpc,
+  WsAutonomyRespondRpc,
   WsTeamLedgerRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,

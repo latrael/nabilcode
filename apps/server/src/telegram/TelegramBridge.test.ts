@@ -19,6 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
+import * as AutonomyPolicy from "../autonomy/AutonomyPolicy.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -247,6 +248,13 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
       }),
     ),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, telegram.client)),
+    Layer.provide(
+      Layer.mock(AutonomyPolicy.AutonomyPolicy)({
+        opened: Stream.empty,
+        snapshot: Effect.succeed({ entries: [] }),
+        quietHoursActive: Effect.succeed(false),
+      }),
+    ),
   );
   return { telegram, events, sends, dispatched, layer };
 });
@@ -258,6 +266,20 @@ const startBridge = Effect.gen(function* () {
 
 const sentTexts = (calls: ReadonlyArray<TelegramCall>) =>
   calls.filter((call) => call.method === "sendMessage").map((call) => call.body);
+
+it.effect("shows the audit only to linked Telegram users", () =>
+  Effect.gen(function* () {
+    const { telegram, layer } = yield* makeHarness({});
+    yield* Effect.gen(function* () {
+      yield* startBridge;
+      yield* Queue.offer(telegram.updates, [text(1, STRANGER, "/audit"), text(2, OWNER, "/audit")]);
+      yield* telegram.waitFor((calls) => telegram.count("sendMessage")(calls) === 1);
+      assert.deepEqual(sentTexts(telegram.calls), [
+        { chat_id: "7", text: "No agent actions or approvals recorded yet." },
+      ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
 
 it.effect("links a stranger with the link code", () =>
   Effect.gen(function* () {

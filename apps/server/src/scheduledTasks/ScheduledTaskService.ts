@@ -1029,6 +1029,8 @@ export const layer = Layer.effect(
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = webhook?.prompt ?? active.prompt;
+        const untrusted =
+          webhook !== undefined || active.createdBy === "agent" ? { untrusted: true as const } : {};
         const threadMode = scheduledTaskThreadMode(active);
 
         // A bound thread can move to another project (No project to a project) while
@@ -1045,6 +1047,7 @@ export const layer = Layer.effect(
               threadId,
               messageId,
               scheduledTaskId: active.id,
+              ...untrusted,
               text: prompt,
               attachments: [],
               mode: "queue",
@@ -1084,6 +1087,7 @@ export const layer = Layer.effect(
                     initialMessage: {
                       messageId,
                       scheduledTaskId: active.id,
+                      ...untrusted,
                       text: prompt,
                       attachments: [],
                     },

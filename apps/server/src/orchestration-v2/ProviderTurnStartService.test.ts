@@ -38,6 +38,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -83,6 +84,9 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
+
+const layerAdmission = (settings = ServerSettings.layerTest()) =>
+  RunAdmission.layer.pipe(Layer.provide(Layer.merge(SqlitePersistence.layerMemory, settings)));
 
 const managedWorktreesDir = "/tmp/provider-turn-start-worktrees";
 // fs.realpath applies `..` and `.` before following symlinks.
@@ -161,6 +165,7 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerAdmission(),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
@@ -392,6 +397,8 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly unattended?: true;
+  readonly settings?: ReturnType<typeof ServerSettings.layerTest>;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -500,6 +507,7 @@ function makeLocalCommandHarness(input: {
     nodeId: rootNodeId,
     role: "user",
     text: input.text,
+    ...(input.unattended === undefined ? {} : { unattended: input.unattended }),
     attachments: [],
     streaming: false,
     createdBy: "user",
@@ -1294,6 +1302,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerAdmission(input.settings),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff: (handoff) =>
             input.notes !== undefined
@@ -1483,6 +1492,35 @@ const enqueueStart = (
     ]);
     return { storedEffect: outbox.get("effect:failed-start").pipe(Effect.map(Option.getOrThrow)) };
   });
+
+effectIt.effect("blocks an unattended provider turn before the session is opened", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Scheduled work",
+      unattended: true,
+      settings: ServerSettings.layerTest({
+        autonomy: { quietHours: { enabled: true, start: "22:00", end: "08:00" } },
+      }),
+    });
+    const localTime = DateTime.makeZonedUnsafe("2026-11-30T23:00:00Z", {
+      timeZone: DateTime.zoneMakeLocal(),
+      adjustForTimeZone: true,
+    });
+    yield* TestClock.setTime(DateTime.toEpochMillis(localTime));
+    yield* harness.startWithRetry;
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        title: "Unattended run could not start",
+        failure: {
+          message: "Quiet hours allow unattended runs only on configured free or local models.",
+        },
+      },
+    ]);
+    expect(harness.open).not.toHaveBeenCalled();
+  }),
+);
 
 effectIt.effect(
   "settles an exhausted start effect without claiming an external turn stopped",

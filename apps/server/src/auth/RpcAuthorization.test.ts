@@ -78,6 +78,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.cabinetProposalCounts,
       WS_METHODS.cabinetGetProposal,
       WS_METHODS.cabinetSubscribeEvents,
+      WS_METHODS.autonomySubscribe,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
@@ -97,6 +98,7 @@ describe("RPC authorization scopes", () => {
       AuthSettingsWriteScope,
     );
     expect(requiredScopeForRpcMethod(WS_METHODS.teamCreateThread)).toBe(AuthSettingsWriteScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.autonomyRespond)).toBe(AuthSettingsWriteScope);
   });
 
   it("lets thread readers observe and refresh checkout branches", () => {

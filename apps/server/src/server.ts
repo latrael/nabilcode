@@ -9,6 +9,8 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as TelegramBridge from "./telegram/TelegramBridge.ts";
+import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
+import * as RunAdmission from "./autonomy/RunAdmission.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
@@ -736,6 +738,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Layer.provide(VoiceNoteTranscriber.layer.pipe(Layer.provide(layerSpeechService))),
       ),
     ),
+    // Approvals agents wait on: answered over WebSocket and as Telegram buttons, asked from /mcp.
+    Layer.provideMerge(AutonomyPolicy.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
@@ -882,7 +886,7 @@ const layerMakeRoutes = Layer.mergeAll(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // Team assignments from /mcp and the Team thread from Settings; one instance by memoization.
-  Layer.provide(TeamHandoffService.layer),
+  Layer.provide(TeamHandoffService.layer.pipe(Layer.provide(RunAdmission.layer))),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
