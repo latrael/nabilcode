@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { DEFAULT_GMAIL_FILTER, type EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_GMAIL_FILTER, type EnvironmentId, plusAddress } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
+
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 import {
   useClientSettings,
@@ -16,7 +18,9 @@ import { formatFullTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { externalMemberSetup } from "./GmailSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
@@ -263,6 +267,94 @@ function GmailSettings({ environmentId }: { readonly environmentId: EnvironmentI
           }
         />
       </SettingsSection>
+      <ExternalMembers environmentId={environmentId} account={account} canWrite={canWrite} />
     </SettingsPageContainer>
+  );
+}
+
+function ExternalMembers({
+  environmentId,
+  account,
+  canWrite,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly account: string | null;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const members = useEnvironmentSettings(environmentId, (settings) => settings.team.members);
+  const statusEmail = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.gmail.teamStatusEmail,
+  );
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "setup text" });
+  const external = members.filter((member) => member.role === "external");
+
+  return (
+    <SettingsSection id="gmail-external" title="Team members by email">
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("gmail-external-members")}
+        settingKeys={["gmail", "team"]}
+        description={
+          external.length === 0 ? (
+            <T>
+              Agents outside T3, such as Grok automations, can join the team by email. Add a member
+              with the External role in Settings → Team.
+            </T>
+          ) : account === null ? (
+            <T>Connect Gmail to give external members an address.</T>
+          ) : (
+            <T>
+              The Lead emails work to your address with the member's tag in the subject. Results
+              sent to the member's plus-address come back to the Team thread as untrusted input.
+            </T>
+          )
+        }
+      >
+        {account === null
+          ? null
+          : external.map((member) => {
+              const setup = externalMemberSetup(member.id, account);
+              return (
+                <div key={member.id} className="grid gap-1.5 py-1.5">
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="break-all">
+                      {member.label} · {plusAddress(account, member.id)}
+                    </span>
+                    <Button size="xs" variant="outline" onClick={() => copyToClipboard(setup)}>
+                      {isCopied ? gt("Copied") : gt("Copy setup")}
+                    </Button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+                    {setup}
+                  </pre>
+                </div>
+              );
+            })}
+      </SettingsRow>
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("gmail-team-status")}
+        settingKeys={["gmail"]}
+        description={
+          <T>
+            Once a day, email external members the team's status, the context they can't read
+            otherwise.
+          </T>
+        }
+        control={
+          <Switch
+            checked={statusEmail}
+            disabled={!canWrite}
+            onCheckedChange={(checked) =>
+              updateSettings({ gmail: { teamStatusEmail: Boolean(checked) } })
+            }
+            aria-label={gt("Daily team status email")}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }

@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import { externalHandoff } from "../gmail/gmailMessages.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageAwareness from "../usage/UsageAwareness.ts";
@@ -43,6 +44,8 @@ export const TeamRosterMember = Schema.Struct({
       ),
     }),
   ),
+  /** How to reach an external member, which runs outside T3. */
+  handoff: Schema.optionalKey(Schema.String),
   /** When every target is out, the earliest known reset. */
   nextResetAt: Schema.optionalKey(Schema.String),
   linkedEnvironment: Schema.optionalKey(Schema.String),
@@ -59,6 +62,9 @@ export type TeamRoster = typeof TeamRoster.Type;
 
 const rosterLines = (roster: TeamRoster) =>
   roster.members.map((member) => {
+    if (member.handoff !== undefined) {
+      return `- ${member.id} (${member.label}, external): ${member.handoff}.${member.instructions === "" ? "" : ` ${member.instructions}`}`;
+    }
     const target =
       member.linkedEnvironment !== undefined
         ? `Team handoffs to ${member.linkedEnvironment} are not yet supported`
@@ -146,18 +152,35 @@ const make = Effect.gen(function* () {
   });
 
   const roster = Effect.gen(function* () {
-    const { team } = yield* settings.getSettings;
+    const { team, gmail } = yield* settings.getSettings;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const providers = yield* registry.getProviders;
     const instances = yield* usage.instances;
     const locationOptions = yield* locations(team.members);
     const members = team.members.map((member): TeamRosterMember => {
+      const summary = member.instructions.trim();
+      const instructions =
+        summary.length > INSTRUCTIONS_SUMMARY_LENGTH
+          ? `${summary.slice(0, INSTRUCTIONS_SUMMARY_LENGTH)}...`
+          : summary;
+      const first = member.chain[0];
+      if (first === undefined) {
+        return {
+          id: member.id,
+          label: member.label,
+          role: member.role,
+          unattended: member.unattended,
+          instructions,
+          handoff: externalHandoff(member.id, gmail.account),
+          windows: [],
+        };
+      }
       const selected = selectTeamTarget(member, providers, now, {
         thresholdPercent: team.reservePercent,
         ...locationOptions,
       });
       // With no target the first choice's windows show why.
-      const shown = selected.type === "selected" ? selected.selection : member.chain[0];
+      const shown = selected.type === "selected" ? selected.selection : first;
       const instance = instances.find((entry) => entry.instanceId === shown.instanceId);
       const windows =
         (shown.environmentId !== undefined &&
@@ -167,16 +190,12 @@ const make = Effect.gen(function* () {
           : (instance?.windows.filter(
               (window) => window.models === undefined || window.models.includes(shown.model),
             ) ?? []);
-      const summary = member.instructions.trim();
       return {
         id: member.id,
         label: member.label,
         role: member.role,
         unattended: member.unattended,
-        instructions:
-          summary.length > INSTRUCTIONS_SUMMARY_LENGTH
-            ? `${summary.slice(0, INSTRUCTIONS_SUMMARY_LENGTH)}...`
-            : summary,
+        instructions,
         ...(selected.type === "selected"
           ? {
               target: {

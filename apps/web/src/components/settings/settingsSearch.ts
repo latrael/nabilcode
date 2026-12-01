@@ -426,6 +426,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["new mail inbox triage team search query promotions"],
   },
   {
+    id: "gmail-external-members",
+    title: "Team members by email",
+    to: "/settings/gmail",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["grok automation external bot plus address bridge setup"],
+  },
+  {
+    id: "gmail-team-status",
+    title: "Daily team status email",
+    to: "/settings/gmail",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["grok external context ledger daily summary"],
+  },
+  {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
     title: "Keep worktrees with local changes",

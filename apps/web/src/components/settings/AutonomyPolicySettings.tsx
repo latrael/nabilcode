@@ -330,22 +330,24 @@ function DailyRunLimits({
           }
         />
       ))}
-      {TeamMemberRole.literals.map((role) => (
-        <SettingsRow
-          key={role}
-          serverScoped
-          title={TEAM_ROLE_LABELS[role]}
-          managedPaths={[ROLE_CAPS_PATH]}
-          control={
-            <RunLimitInput
-              label={TEAM_ROLE_LABELS[role]}
-              disabled={saving}
-              value={(roleDraft.has(role) ? roleDraft.get(role) : roleCaps.get(role)) ?? null}
-              onChange={(value) => setRoleDraft((previous) => new Map(previous).set(role, value))}
-            />
-          }
-        />
-      ))}
+      {TeamMemberRole.literals
+        .filter((role) => role !== "external")
+        .map((role) => (
+          <SettingsRow
+            key={role}
+            serverScoped
+            title={TEAM_ROLE_LABELS[role]}
+            managedPaths={[ROLE_CAPS_PATH]}
+            control={
+              <RunLimitInput
+                label={TEAM_ROLE_LABELS[role]}
+                disabled={saving}
+                value={(roleDraft.has(role) ? roleDraft.get(role) : roleCaps.get(role)) ?? null}
+                onChange={(value) => setRoleDraft((previous) => new Map(previous).set(role, value))}
+              />
+            }
+          />
+        ))}
     </SettingsSection>
   );
 }

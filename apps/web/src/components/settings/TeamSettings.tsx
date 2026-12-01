@@ -336,10 +336,23 @@ function MemberSection({
   };
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, null);
-  const addToChain = () => {
+  const defaultSelection = () => {
     const entry = entries[0];
     const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
-    if (entry && model) setChain([...member.chain, createModelSelection(entry.instanceId, model)]);
+    return entry && model ? createModelSelection(entry.instanceId, model) : undefined;
+  };
+  const addToChain = () => {
+    const selection = defaultSelection();
+    if (selection) setChain([...member.chain, selection]);
+  };
+  // An external member runs outside T3 and has no models; any other role needs one.
+  const changeRole = (role: TeamMember["role"]) => {
+    if (role === "external") return onChange({ role, chain: [] });
+    if (member.chain.length > 0) return onChange({ role });
+    const selection = defaultSelection();
+    if (selection) onChange({ role, chain: [selection] });
+    else
+      toastManager.add({ type: "error", title: "Connect a provider to give this member a model" });
   };
   const saveHandle = (next: string) => {
     const handle = next.trim();
@@ -410,7 +423,7 @@ function MemberSection({
           <Select
             value={member.role}
             onValueChange={(value) => {
-              if (isRole(value)) onChange({ role: value });
+              if (isRole(value)) changeRole(value);
             }}
           >
             <SelectTrigger
@@ -454,48 +467,55 @@ function MemberSection({
           onCommit={(instructions) => onChange({ instructions })}
         />
       </div>
-      <div className="grid gap-2 px-3 py-3 sm:px-4">
-        <span className="text-sm">Models, in order</span>
-        {member.chain.map((selection, index) => (
-          <ChainEntry
-            key={JSON.stringify([
-              selection.environmentId,
-              selection.instanceId,
-              selection.model,
-              member.chain
-                .slice(0, index)
-                .filter(
-                  (earlier) =>
-                    earlier.environmentId === selection.environmentId &&
-                    earlier.instanceId === selection.instanceId &&
-                    earlier.model === selection.model,
-                ).length,
-            ])}
-            index={index}
-            selection={selection}
-            count={member.chain.length}
-            environmentId={environmentId}
-            linkedEnvironments={linkedEnvironments}
-            canWrite={canWrite}
-            onChange={(next) =>
-              setChain(member.chain.map((entry, position) => (position === index ? next : entry)))
-            }
-            onMove={(offset) => {
-              const next = [...member.chain];
-              const [moved] = next.splice(index, 1);
-              if (moved) next.splice(index + offset, 0, moved);
-              setChain(next);
-            }}
-            onRemove={() => setChain(member.chain.filter((_, position) => position !== index))}
-          />
-        ))}
-        <div>
-          <Button size="xs" variant="outline" disabled={!canWrite} onClick={addToChain}>
-            <PlusIcon />
-            Add model
-          </Button>
+      {member.role === "external" ? (
+        <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
+          Runs outside T3, such as a Grok automation. The Lead emails it work and its results come
+          back by email. Set it up in Settings → Gmail.
+        </p>
+      ) : (
+        <div className="grid gap-2 px-3 py-3 sm:px-4">
+          <span className="text-sm">Models, in order</span>
+          {member.chain.map((selection, index) => (
+            <ChainEntry
+              key={JSON.stringify([
+                selection.environmentId,
+                selection.instanceId,
+                selection.model,
+                member.chain
+                  .slice(0, index)
+                  .filter(
+                    (earlier) =>
+                      earlier.environmentId === selection.environmentId &&
+                      earlier.instanceId === selection.instanceId &&
+                      earlier.model === selection.model,
+                  ).length,
+              ])}
+              index={index}
+              selection={selection}
+              count={member.chain.length}
+              environmentId={environmentId}
+              linkedEnvironments={linkedEnvironments}
+              canWrite={canWrite}
+              onChange={(next) =>
+                setChain(member.chain.map((entry, position) => (position === index ? next : entry)))
+              }
+              onMove={(offset) => {
+                const next = [...member.chain];
+                const [moved] = next.splice(index, 1);
+                if (moved) next.splice(index + offset, 0, moved);
+                setChain(next);
+              }}
+              onRemove={() => setChain(member.chain.filter((_, position) => position !== index))}
+            />
+          ))}
+          <div>
+            <Button size="xs" variant="outline" disabled={!canWrite} onClick={addToChain}>
+              <PlusIcon />
+              Add model
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </SettingsSection>
   );
 }

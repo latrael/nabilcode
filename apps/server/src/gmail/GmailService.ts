@@ -10,6 +10,8 @@ import {
   type GmailStatus,
   MessageId,
   type ServerSettings as ServerSettingsValue,
+  plusAddress,
+  type TeamMember,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -33,14 +35,17 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { codexAuthCallbackPage } from "../provider/CodexAuthCallbackPage.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamLedger from "../team/TeamLedger.ts";
 import * as GmailApi from "./GmailApi.ts";
 import {
   bodyText,
+  externalNotice,
   header,
   inboxNotice,
   isOwnerAddress,
   parseAddresses,
   pollFloorSeconds,
+  parseTaskTag,
   pollQuery,
   rawMessage,
   recipients,
@@ -192,6 +197,11 @@ export const callbackCode = (
     : { code };
 };
 
+interface External {
+  readonly member: TeamMember;
+  readonly address: string;
+}
+
 interface PendingSignIn {
   readonly state: string;
   readonly redirectUri: string;
@@ -203,6 +213,7 @@ const make = Effect.gen(function* () {
   const api = yield* GmailApi.GmailApi;
   const policy = yield* AutonomyPolicy.AutonomyPolicy;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const teamLedger = yield* TeamLedger.TeamLedger;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const signIn = yield* FiberHandle.make<void, never>();
@@ -260,6 +271,70 @@ const make = Effect.gen(function* () {
   };
   const wasSeen = (account: string, id: string) => seenFor === account && seen.has(id);
 
+  /** Mail to an external member's plus-address is its result; anything else is new mail. */
+  const noticeFor = Effect.fn("GmailService.noticeFor")(function* (
+    token: string,
+    message: GmailApi.GmailMessage,
+    externals: ReadonlyArray<External>,
+  ) {
+    const delivered = ["To", "Cc", "Delivered-To"].flatMap((name) =>
+      parseAddresses(header(message, name)),
+    );
+    const external = externals.find((candidate) => delivered.includes(candidate.address));
+    if (external === undefined) return inboxNotice(message);
+    const full = yield* api
+      .getThread(token, message.threadId, "full")
+      .pipe(Effect.mapError(fromApi));
+    const tag = parseTaskTag(header(message, "Subject"), external.member.id);
+    const ledger = tag === undefined ? undefined : yield* teamLedger.ledger.pipe(Effect.option);
+    const task =
+      ledger?._tag === "Some"
+        ? [...ledger.value.inFlight, ...ledger.value.recentlyDone].find(
+            (candidate) => candidate.taskId === tag,
+          )
+        : undefined;
+    return externalNotice({
+      memberLabel: external.member.label,
+      message,
+      body: bodyText(full.find((candidate) => candidate.id === message.id) ?? message),
+      tag,
+      task,
+    });
+  });
+
+  /** At most once a day per external member, found by searching what was already sent. */
+  const sendTeamStatus = Effect.fn("GmailService.sendTeamStatus")(function* (
+    token: string,
+    account: string,
+    externals: ReadonlyArray<External>,
+    now: number,
+  ) {
+    if (externals.length === 0) return;
+    const ledger = yield* teamLedger.ledger.pipe(
+      Effect.mapError(() => failed("The team status could not be read.")),
+    );
+    for (const { member } of externals) {
+      const tag = `[${member.id}:status]`;
+      const sent = yield* api
+        .listMessages(token, {
+          query: `from:me to:${account} subject:"${member.id}:status" newer_than:1d`,
+          max: 1,
+        })
+        .pipe(Effect.mapError(fromApi));
+      if (sent.length > 0) continue;
+      const draft = yield* api
+        .createDraft(token, {
+          raw: rawMessage({
+            to: [account],
+            subject: `${tag} Team status`,
+            body: TeamLedger.formatLedgerStatus(ledger, now),
+          }),
+        })
+        .pipe(Effect.mapError(fromApi));
+      yield* api.sendDraft(token, draft.id).pipe(Effect.mapError(fromApi));
+    }
+  });
+
   const checkInbox: GmailService["Service"]["checkInbox"] = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(() => failed("Gmail settings could not be read.")),
@@ -278,9 +353,16 @@ const make = Effect.gen(function* () {
     }
     const token = yield* accessToken;
     const now = yield* nowMillis;
+    const externals = current.team.members
+      .filter((member) => member.role === "external")
+      .map((member) => ({ member, address: plusAddress(gmail.account, member.id) }));
     const refs = yield* api
       .listMessages(token, {
-        query: pollQuery(gmail.filter, pollFloorSeconds(gmail.connectedAt, now)),
+        query: pollQuery(
+          gmail.filter,
+          pollFloorSeconds(gmail.connectedAt, now),
+          externals.map((external) => external.address),
+        ),
         max: 50,
       })
       .pipe(Effect.mapError(fromApi));
@@ -296,13 +378,14 @@ const make = Effect.gen(function* () {
         continue;
       }
       const message = yield* api.getMessage(token, ref.id).pipe(Effect.mapError(fromApi));
+      const text = yield* noticeFor(token, message, externals);
       yield* threads
         .sendToThread({
           projectId: shell.projectId,
           threadId: shell.id,
           commandId: CommandId.make(id),
           messageId: MessageId.make(id),
-          text: inboxNotice(message),
+          text,
           attachments: [],
           mode: "queue",
           createdBy: "system",
@@ -314,6 +397,7 @@ const make = Effect.gen(function* () {
       remember(gmail.account, ref.id);
       posted++;
     }
+    if (gmail.teamStatusEmail) yield* sendTeamStatus(token, gmail.account, externals, now);
     yield* patchStatus({
       problem: null,
       lastCheckedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),

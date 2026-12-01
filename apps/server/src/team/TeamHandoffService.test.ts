@@ -96,6 +96,7 @@ const members: ReadonlyArray<TeamMember> = [
     chain: [target("antigravity", "gemini-4-neon")],
     unattended: false,
   },
+  { id: "grok", label: "Grok", role: "external", instructions: "", chain: [], unattended: true },
 ];
 
 const provider = (instanceId: string, usedPercent?: number): ServerProvider => ({
@@ -633,6 +634,13 @@ describe("TeamHandoffService.assign", () => {
       assignments: [{ member: "research", task: "Look it up." }],
       scheduled: true,
       code: "capability_denied",
+    },
+    {
+      name: "an external member, which is reached by email",
+      caller: teamThreadId,
+      assignments: [{ member: "grok", task: "Look it up." }],
+      scheduled: false,
+      code: "invalid_request",
     },
     {
       name: "a project lead from a member that is not a lead",

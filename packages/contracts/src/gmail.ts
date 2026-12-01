@@ -33,3 +33,9 @@ export class GmailError extends Schema.TaggedError<GmailError>()("GmailError", {
     return this.detail;
   }
 }
+
+/** `owner+tag@domain`: where an external team member's results arrive. */
+export const plusAddress = (owner: string, tag: string): string => {
+  const [local = "", domain = ""] = owner.toLowerCase().split("@");
+  return `${local.split("+")[0]}+${tag}@${domain}`;
+};
