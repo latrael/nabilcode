@@ -51,6 +51,7 @@ import { buildCabinetMentionItems } from "~/cabinet/cabinetItemMention.logic";
 import { useCabinetSuggestions } from "~/cabinet/data/useCabinetSuggestions";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
+import { matchTeamMemberItems, type TeamThreadContext } from "./teamThread.logic";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -85,6 +86,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  teamThread = null,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -110,6 +112,8 @@ export function useComposerMenuItems({
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
     readonly lastUsedModelByInstance?: ReadonlyMap<ProviderInstanceId, string>;
   };
+  /** Set in the Team thread, where roster handles join the `@` menu. */
+  readonly teamThread?: TeamThreadContext | null;
 }) {
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
@@ -217,6 +221,13 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...(teamThread === null
+          ? []
+          : matchTeamMemberItems({
+              usage: teamThread.usage,
+              instanceEntries: modelMentions.instanceEntries,
+              query: composerTrigger.query,
+            })),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,

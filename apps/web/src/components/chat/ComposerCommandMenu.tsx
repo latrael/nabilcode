@@ -98,6 +98,18 @@ export type ComposerCommandItem =
   | CabinetMentionItem
   | {
       id: string;
+      type: "team-member";
+      memberId: string;
+      instanceId: ProviderInstanceId;
+      driverKind: ProviderDriverKind;
+      providerDisplayName: string;
+      acpRegistryAgentId: string | undefined;
+      acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "model";
       instanceId: ProviderInstanceId;
       model: string;
@@ -264,7 +276,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className="size-4 shrink-0 text-secondary-label"
         />
       ) : null}
-      {props.item.type === "model" ? (
+      {props.item.type === "model" || props.item.type === "team-member" ? (
         <ProviderInstanceIcon
           driverKind={props.item.driverKind}
           displayName={props.item.providerDisplayName}

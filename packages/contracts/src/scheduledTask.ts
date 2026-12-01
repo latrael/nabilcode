@@ -247,6 +247,8 @@ export const ScheduledTask = Schema.Struct({
   projectId: ProjectId,
   threadId: Schema.NullOr(ThreadId),
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  /** Runs in the Team thread on this member's target; the member must be marked unattended. */
+  teamMemberId: Schema.optional(TrimmedNonEmptyString),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -290,6 +292,11 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   threadId: Schema.optional(Schema.NullOr(ThreadId)),
   /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  /**
+   * Binds the task to a team member: it fires into the Team thread, whatever `projectId`,
+   * `threadId` and `threadMode` say. Null unbinds; omitted keeps the stored member.
+   */
+  teamMemberId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,

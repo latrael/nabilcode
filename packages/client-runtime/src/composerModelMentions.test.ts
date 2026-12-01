@@ -5,6 +5,8 @@ import {
   collectComposerModelMentions,
   collectComposerProviderMentions,
   collectInlineProviderHandles,
+  findUnavailableTeamMentions,
+  formatComposerTeamMention,
   formatComposerModelMention,
   formatComposerProviderMention,
   getProviderHandle,
@@ -14,6 +16,7 @@ import {
   resolvePromptProviderTargets,
   type PromptRoutingModelOption,
   type PromptRoutingProviderInstance,
+  type PromptTeamMember,
 } from "./composerModelMentions.ts";
 
 const models = [
@@ -670,5 +673,92 @@ describe("resolvePromptProviderTargets", () => {
 
   it("keeps the channel selection when nothing is mentioned", () => {
     expect(route("plain follow-up")).toEqual([instanceId("claudeAgent")]);
+  });
+});
+
+describe("team member mentions", () => {
+  const builderTarget: ModelSelection = {
+    instanceId: instanceId("codex"),
+    model: "gpt-5.3-codex",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+  const teamMembers: ReadonlyArray<PromptTeamMember> = [
+    { id: "builder", label: "Builder", selection: builderTarget },
+    { id: "research", label: "Research", selection: null },
+    {
+      id: "grok",
+      label: "Scout",
+      selection: { instanceId: instanceId("kiro"), model: "kiro-default" },
+    },
+  ];
+  const fallbackShape = {
+    switchedByMention: false,
+    matchedHandle: null,
+    matchedModelLabel: null,
+    matchedTargetLabel: null,
+  };
+  const route = (prompt: string, members = teamMembers) =>
+    resolvePromptProviderTargets({
+      prompt,
+      teamMembers: members,
+      instanceEntries: testInstances,
+      modelOptionsByInstance: testModelOptionsByInstance,
+      currentChannelModelSelection: defaultChannelSelection,
+    });
+
+  it("runs the member's own target, options included, and says which member", () => {
+    expect(route("@builder fix the build")).toEqual([
+      expect.objectContaining({
+        modelSelection: builderTarget,
+        switchedByMention: true,
+        matchedHandle: "@builder",
+        teamMemberId: "builder",
+      }),
+    ]);
+    expect(route(`${formatComposerTeamMention("builder")} fix the build`)[0]?.teamMemberId).toBe(
+      "builder",
+    );
+  });
+
+  it("sends a message with no member handle to the channel's selection", () => {
+    expect(route("fix the build")).toEqual([
+      { ...fallbackShape, modelSelection: defaultChannelSelection },
+    ]);
+  });
+
+  it("runs several members in mention order, even on one provider", () => {
+    const sameProvider: ReadonlyArray<PromptTeamMember> = [
+      { id: "a", label: "A", selection: { instanceId: instanceId("codex"), model: "gpt-5.4" } },
+      {
+        id: "b",
+        label: "B",
+        selection: { instanceId: instanceId("codex"), model: "gpt-5.3-codex" },
+      },
+    ];
+    expect(route("@b then @a", sameProvider).map((result) => result.teamMemberId)).toEqual([
+      "b",
+      "a",
+    ]);
+  });
+
+  it("lets a handle the roster owns win over a provider alias", () => {
+    expect(route("@grok look at this")[0]?.modelSelection.instanceId).toBe(instanceId("kiro"));
+  });
+
+  it("does not hand a member with no target to the channel or a provider", () => {
+    expect(route("@research dig into this")).toEqual([
+      expect.objectContaining({ switchedByMention: false }),
+    ]);
+    expect(
+      findUnavailableTeamMentions("@research dig, then @builder", teamMembers).map(
+        (member) => member.id,
+      ),
+    ).toEqual(["research"]);
+  });
+
+  it("ignores handles outside the roster and in the middle of words", () => {
+    expect(route("mail me at someone@builder.dev about @builderx")[0]?.switchedByMention).toBe(
+      false,
+    );
   });
 });

@@ -23,7 +23,9 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduleLabel,
+  schedulableTeamMembers,
   taskToDraft,
+  teamMemberUpsert,
   unbindDraftFromThread,
 } from "./scheduledTasksSettings.logic";
 
@@ -426,4 +428,39 @@ it("appends the server zone only to fixed-time schedule labels", () => {
   expect(scheduleLabel({ type: "fixed_time", timeOfDay: "09:00" })).toBe("Daily at 09:00");
   expect(scheduleLabel({ type: "interval", everyMs: 60_000 }, "Etc/UTC")).toBe("Every 1 min");
   expect(scheduleLabel({ type: "webhook", signature: null }, "Etc/UTC")).toBe("On webhook");
+});
+
+describe("team members in the task form", () => {
+  const builder = {
+    id: "builder",
+    label: "Builder",
+    role: "builder" as const,
+    instructions: "",
+    chain: [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" }] as const,
+    unattended: true,
+  };
+  const research = { ...builder, id: "research", label: "Research", unattended: false };
+  const team = { threadId: "thread:team", members: [builder, research] };
+
+  it("lists only unattended members, and keeps the current pick visible", () => {
+    expect(schedulableTeamMembers(team, "").map((entry) => entry.id)).toEqual(["builder"]);
+    expect(schedulableTeamMembers(team, "research").map((entry) => entry.id)).toEqual([
+      "builder",
+      "research",
+    ]);
+  });
+
+  it("offers nobody before the Team thread exists", () => {
+    expect(schedulableTeamMembers({ ...team, threadId: "" }, "")).toEqual([]);
+  });
+
+  it("sends the member, or null once a bound task is unbound, and nothing otherwise", () => {
+    const bound = { ...legacyTask, teamMemberId: "builder" };
+    expect(teamMemberUpsert({ teamMemberId: "builder" }, null)).toEqual({
+      teamMemberId: "builder",
+    });
+    expect(teamMemberUpsert({ teamMemberId: "" }, bound)).toEqual({ teamMemberId: null });
+    expect(teamMemberUpsert({ teamMemberId: "" }, legacyTask)).toEqual({});
+    expect(taskToDraft(bound).teamMemberId).toBe("builder");
+  });
 });

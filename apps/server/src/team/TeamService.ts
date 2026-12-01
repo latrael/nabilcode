@@ -98,8 +98,14 @@ export class TeamService extends Context.Service<
     /** Every member with the target it would get now at the reserve threshold. */
     readonly roster: Effect.Effect<TeamRoster, ServerSettingsError>;
     readonly locations: (members: ReadonlyArray<TeamMember>) => Effect.Effect<TeamLocations>;
-    /** The Lead's first-turn priming when `threadId` is the Team thread. */
-    readonly priming: (threadId: ThreadId) => Effect.Effect<string | undefined>;
+    /**
+     * The Lead's first-turn priming when `threadId` is the Team thread and the session runs a
+     * model from the Lead's list, so an @mentioned member never reads that it is the Lead.
+     */
+    readonly priming: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<string | undefined>;
   }
 >()("t3/team/TeamService") {}
 
@@ -200,9 +206,14 @@ const make = Effect.gen(function* () {
     return { reservePercent: team.reservePercent, members };
   }).pipe(Effect.withSpan("TeamService.roster"));
 
-  const priming = Effect.fn("TeamService.priming")(function* (threadId: ThreadId) {
+  const priming = Effect.fn("TeamService.priming")(function* (
+    threadId: ThreadId,
+    instanceId: ProviderInstanceId,
+  ) {
     const current = yield* settings.getSettings.pipe(Effect.option);
     if (Option.isNone(current) || current.value.team.threadId !== threadId) return undefined;
+    const lead = current.value.team.members.find((member) => member.role === "lead");
+    if (lead?.chain.some((target) => target.instanceId === instanceId) !== true) return undefined;
     const team = yield* roster.pipe(Effect.option);
     return Option.isNone(team) ? undefined : buildLeadPriming(team.value);
   });

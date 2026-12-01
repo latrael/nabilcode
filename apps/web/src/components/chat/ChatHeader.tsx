@@ -47,6 +47,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { ThreadHeaderChips } from "../../cabinet/board/cards/ThreadHeaderChips";
+import { TeamStrip } from "./TeamStrip";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { settleSuggestionLabel } from "./settleSuggestion.logic";
 import { useThreadActions } from "../../hooks/useThreadActions";
@@ -543,6 +544,9 @@ export const ChatHeader = memo(function ChatHeader({
             Clean out channel history and reset agent context
           </TooltipPopup>
         </Tooltip>
+      ) : null}
+      {isServerThread ? (
+        <TeamStrip environmentId={activeThreadEnvironmentId} threadId={activeThreadId} />
       ) : null}
       {isServerThread ? <ThreadHeaderChips threadRef={activeThreadRef} /> : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

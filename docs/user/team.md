@@ -30,13 +30,31 @@ Ask the Lead for something and it hands parts of the work to members. Each membe
 
 When the Lead's turn started on its own, such as from a schedule, it can only hand work to members marked **Unattended**.
 
+A task card in the thread names the member that took it. When the member's first model was past the reserve, the card also says which model it fell back from.
+
+## Talk to a member
+
+In the Team thread, a message with no `@` goes to the Lead. Type `@` and pick a member, such as `@builder`, or type the handle, and that member answers in the Team thread on its own model instead. You can mention several members in one message; they answer one after another.
+
+Because you picked the member yourself, the reserve does not apply: it runs on the first model in its list that is not fully used up. If every model in its list is used up, the message is not sent and the composer says so.
+
+The header of the Team thread shows one chip per member with the usage left on the model it would run now, and a badge:
+
+- **working:** the app would pick this member for its own work.
+- **reserve:** past the reserve, so only your `@` reaches it.
+- **unknown:** the provider reports no limits, so there is no number to show.
+
+## Schedules
+
+A scheduled task can run as a team member. In **Settings → Scheduled tasks**, pick a **Team member** in the task form; the list appears once the Team thread exists and shows only members marked **Unattended**. The task then fires into the Team thread on that member's current model, with the reserve applied, and sends nothing if the member has been unmarked or has no model left. The run's error says why.
+
 ## Project teams
 
 For bigger work in one repository, the Lead can start a project team: it hands the task to the Lead member as a project lead in that project. The project lead splits the work among members, who run in the same project, and reports back to the Lead when they finish. The Lead hears from a project lead more than once: when it hands work out, and again with its report.
 
 A project lead can only assign work in its own project, and its members cannot assign work at all.
 
-Only the Lead in the Team thread can assign work. Talking to a member directly with `@` arrives in a later update.
+Only the Lead in the Team thread can assign work. To talk to a member yourself, mention it with `@`.
 
 ## Run local models on another computer
 
