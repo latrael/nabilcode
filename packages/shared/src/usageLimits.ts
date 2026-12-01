@@ -301,9 +301,11 @@ export function selectScheduledTeamTarget(
     thresholdPercent: team.reservePercent,
   });
   if (selected.type !== "selected") {
+    // No environment options are passed, so chain entries on other environments are skipped.
+    const nextResetAt = selected.type === "unavailable" ? selected.nextResetAt : undefined;
     return {
       type: "refused",
-      message: `${member.label} has no model with usage left${selected.nextResetAt === undefined ? "" : ` until ${selected.nextResetAt}`}.`,
+      message: `${member.label} has no model with usage left${nextResetAt === undefined ? "" : ` until ${nextResetAt}`}.`,
     };
   }
   return { type: "selected", threadId: team.threadId, selection: selected.selection };
