@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
@@ -108,6 +109,11 @@ it.effect("groups team tasks into needs you, in flight, and done in the last 24 
       {
         [TEAM]: [
           task("running", "running"),
+          task("on-pc", "running", {
+            childThreadId: null,
+            remoteChild: { environmentId: EnvironmentId.make("environment:pc"), label: "PC" },
+            startedAt: at(45),
+          }),
           task("queued", "pending", { startedAt: null }),
           task("fresh", "completed", {
             completedAt: at(60),
@@ -138,12 +144,14 @@ it.effect("groups team tasks into needs you, in flight, and done in the last 24 
         entry.taskId,
         entry.status,
         entry.memberLabel,
+        entry.environment,
         entry.projectId,
       ]),
       [
-        ["running", "running", "Builder", PROJECT],
-        ["nested", "running", "Builder", "project-2"],
-        ["queued", "queued", "Builder", PROJECT],
+        ["on-pc", "running", "Builder", "PC", PROJECT],
+        ["running", "running", "Builder", undefined, PROJECT],
+        ["nested", "running", "Builder", undefined, "project-2"],
+        ["queued", "queued", "Builder", undefined, PROJECT],
       ],
     );
     assert.deepEqual(

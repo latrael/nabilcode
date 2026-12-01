@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  type ModelSelection,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -13,6 +14,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TeamTask,
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
@@ -21,16 +23,19 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -71,6 +76,27 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
 
 type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
 
+/** A remote task whose launch there was accepted, so it has a thread to follow and stop. */
+type LaunchedRemoteChild = OrchestrationV2RemoteTaskChild & { readonly threadId: ThreadId };
+const isLaunched = (
+  remote: OrchestrationV2RemoteTaskChild | undefined,
+): remote is LaunchedRemoteChild => remote?.threadId !== undefined;
+
+export interface RemoteHandoffInput {
+  /** Derives the task's ids and its launch key there, so a retry resumes this handoff. */
+  readonly commandId: CommandId;
+  readonly parentRunId: RunId;
+  readonly parentNodeId: NodeId;
+  /** The project here; the task runs in the project there with the same repository. */
+  readonly projectId: ProjectId;
+  readonly task: string;
+  readonly title?: string;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly modelSelection: ModelSelection;
+  readonly team: OrchestrationV2TeamTask;
+}
+
 /** `orchestrator_capabilities` there. Its toolkit imports this module, so it is described here. */
 const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   parameters: OrchestratorMcpCapabilitiesInput,
@@ -96,6 +122,21 @@ export class RemoteDelegation extends Context.Service<
         };
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
+    /**
+     * A Team handoff to a member on a linked environment. The task is recorded with its
+     * destination before anything starts there, so a retry of the same command resumes that
+     * launch and never picks another target. A launch refused there fails the task with the
+     * reason. Returns the task as recorded afterwards.
+     */
+    readonly handoff: (
+      scope: ThreadScope,
+      input: RemoteHandoffInput,
+    ) => Effect.Effect<OrchestrationV2Subagent, OrchestratorMcpFailure>;
+    /** Whether that environment runs a thread this link starts as untrusted, unattended work. */
+    readonly guardsLaunches: (
+      scope: ThreadScope,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<boolean, OrchestratorMcpFailure>;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
@@ -161,6 +202,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
+  const crypto = yield* Digest.Digest;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -371,7 +413,7 @@ const make = Effect.gen(function* () {
       const commandId = CommandId.make(
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
-      const remoteChild: OrchestrationV2RemoteTaskChild = {
+      const remoteChild: LaunchedRemoteChild = {
         environmentId: target.environmentId,
         threadId: launched.threadId,
         label: link?.label ?? target.environmentId,
@@ -439,6 +481,111 @@ const make = Effect.gen(function* () {
       }
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
       return { taskId };
+    },
+  );
+
+  const guardsLaunches: RemoteDelegation["Service"]["guardsLaunches"] = (scope, environmentId) =>
+    forwarding
+      .call(scope, RemoteCapabilitiesTool, environmentId, {})
+      .pipe(Effect.map(({ features }) => features.linkLaunchesGuarded === true));
+
+  const recordFailure = (message: string) => (cause: unknown) =>
+    Effect.logWarning("remote-delegation.handoff-record-failed", { message, cause }).pipe(
+      Effect.andThen(
+        Effect.fail(new OrchestratorMcpFailure({ code: "orchestration_error", message })),
+      ),
+    );
+
+  const handoff: RemoteDelegation["Service"]["handoff"] = Effect.fn("RemoteDelegation.handoff")(
+    function* (scope, input) {
+      const parentThreadId = scope.thread.threadId;
+      const taskId = IdAllocator.derive.delegatedTaskNode({ commandId: input.commandId });
+      const read = readTask(parentThreadId, taskId).pipe(
+        Effect.catch(recordFailure("Unable to read the handed-off task.")),
+      );
+      const { thread } = yield* read;
+      const title = input.title ?? thread.title;
+      yield* threads
+        .dispatch({
+          type: "delegated_task.remote.request",
+          commandId: input.commandId,
+          parentThreadId,
+          parentRunId: input.parentRunId,
+          parentNodeId: input.parentNodeId,
+          task: input.task,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          driver: ProviderDriverKind.make("remote"),
+          modelSelection: input.modelSelection,
+          remoteChild: { environmentId: input.environmentId, label: input.label, title },
+          completionWake: "always",
+          team: input.team,
+        })
+        .pipe(Effect.catch(recordFailure("Unable to record the handed-off task.")));
+      const recorded = (yield* read).task;
+      if (recorded?.remoteChild === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The handed-off task was not recorded.",
+        });
+      }
+      // A retry: the launch was accepted there, or the task already ended here.
+      if (recorded.result !== null || isLaunched(recorded.remoteChild)) {
+        if (recorded.result === null) {
+          yield* followOne(parentThreadId, taskId).pipe(Effect.forkIn(followers));
+        }
+        return recorded;
+      }
+      const environmentId = recorded.remoteChild.environmentId;
+      const digest = yield* crypto
+        .digest(Digest.sha256, new TextEncoder().encode(input.commandId))
+        .pipe(Effect.orDie);
+      const launched = yield* resolveRemoteProject(
+        scope,
+        environmentId,
+        input.projectId,
+        undefined,
+      ).pipe(
+        Effect.flatMap((projectId) =>
+          forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, environmentId, {
+            projectId,
+            title,
+            modelSelection: recorded.modelSelection ?? input.modelSelection,
+            message: recorded.prompt,
+            // The same key on every retry, so the launch there starts one thread.
+            clientRequestId: `team:${Hex.encode(digest)}`,
+            delegatedFrom: { environmentId: hereId, threadId: thread.id, title: thread.title },
+          }),
+        ),
+        Effect.result,
+      );
+      if (launched._tag === "Failure") {
+        yield* complete(
+          parentThreadId,
+          taskId,
+          "failed",
+          `${recorded.remoteChild.label} did not start the task: ${launched.failure.message}`,
+          "stopped",
+        ).pipe(Effect.catch(recordFailure("Unable to record the failed handoff.")));
+        return (yield* read).task ?? recorded;
+      }
+      yield* threads
+        .dispatch({
+          type: "delegated_task.remote.launched",
+          commandId: CommandId.make(`command:remote-task-launched:${taskId}`),
+          parentThreadId,
+          taskId,
+          threadId: launched.success.threadId,
+          ...(launched.success.runId === null ? {} : { runId: launched.success.runId }),
+        })
+        .pipe(
+          Effect.catch(
+            recordFailure(
+              `The task started on ${recorded.remoteChild.label} but was not recorded here; assign it again with the same clientRequestId.`,
+            ),
+          ),
+        );
+      yield* followOne(parentThreadId, taskId).pipe(Effect.forkIn(followers));
+      return (yield* read).task ?? recorded;
     },
   );
 
@@ -570,7 +717,7 @@ const make = Effect.gen(function* () {
    */
   const followScope = (
     parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: LaunchedRemoteChild,
   ): ThreadScope => ({
     environmentId: hereId,
     requestNamespace: `remote-task:${parent.threadId}`,
@@ -591,7 +738,7 @@ const make = Effect.gen(function* () {
    */
   const stopThere = (
     scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: LaunchedRemoteChild,
     key: string,
     reason?: string,
   ) =>
@@ -612,7 +759,7 @@ const make = Effect.gen(function* () {
    */
   const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
     scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: LaunchedRemoteChild,
     runId: RunId | null,
     failed = false,
   ) {
@@ -750,7 +897,8 @@ const make = Effect.gen(function* () {
   ) {
     const sequence = yield* threads.getThreadEventSequence(parentThreadId);
     const { thread, task } = yield* readTask(parentThreadId, taskId);
-    if (task?.remoteChild === undefined) return true;
+    // A handoff still launching is followed by its launcher once that environment accepts it.
+    if (!isLaunched(task?.remoteChild)) return true;
     const remote = task.remoteChild;
     const scope = followScope(
       { threadId: parentThreadId, providerInstanceId: thread.providerInstanceId },
@@ -931,6 +1079,20 @@ const make = Effect.gen(function* () {
         });
       }
       const { reason } = input;
+      const cancelled = reason === undefined ? "Cancelled." : `Cancelled: ${reason}`;
+      if (!isLaunched(remote)) {
+        // Nothing runs there yet. A launch that is accepted after this owes a stop, which
+        // the follower its launcher starts sends.
+        if (task.result === null) {
+          yield* complete(task.threadId, task.id, "cancelled", cancelled, undefined).pipe(
+            Effect.catch(recordCancelFailure(task.id)),
+          );
+        }
+        return {
+          taskId: task.id,
+          status: task.result === null ? "cancelled" : cancelledStatus(task.status),
+        } satisfies OrchestratorMcpTaskCancelResult;
+      }
       const there = followScope(scope.thread, remote);
       // A later cancel stops what started there since; a retry of this one, nothing new.
       const key = `cancel:${encodeURIComponent(scope.requestNamespace)}:${
@@ -953,10 +1115,7 @@ const make = Effect.gen(function* () {
         );
         return {
           taskId: task.id,
-          status:
-            task.status === "completed" || task.status === "failed" || task.status === "interrupted"
-              ? task.status
-              : "cancelled",
+          status: cancelledStatus(task.status),
         } satisfies OrchestratorMcpTaskCancelResult;
       }
       // A link that is gone or a machine that is down still cancels the task
@@ -965,7 +1124,6 @@ const make = Effect.gen(function* () {
         Effect.as(undefined),
         Effect.catch((error) => Effect.succeed(error.message)),
       );
-      const cancelled = reason === undefined ? "Cancelled." : `Cancelled: ${reason}`;
       yield* complete(
         task.threadId,
         task.id,
@@ -975,18 +1133,7 @@ const make = Effect.gen(function* () {
           : `${cancelled} It could not be stopped in ${remote.label} and may still run there: ${unstopped}`,
         unstopped === undefined ? "stopped" : undefined,
         remote.stopCount,
-      ).pipe(
-        Effect.tapError((cause) =>
-          Effect.logWarning("remote-delegation.cancel-record-failed", { taskId: task.id, cause }),
-        ),
-        Effect.mapError(
-          () =>
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "Unable to record the cancellation.",
-            }),
-        ),
-      );
+      ).pipe(Effect.catch(recordCancelFailure(task.id)));
       return {
         taskId: task.id,
         status: "cancel_requested",
@@ -997,7 +1144,7 @@ const make = Effect.gen(function* () {
   const runStatus = Effect.fn("RemoteDelegation.runStatus")(
     function* (scope: ThreadScope, task: OrchestrationV2Subagent) {
       const remote = task.remoteChild;
-      if (remote?.runId === undefined) return null;
+      if (!isLaunched(remote) || remote.runId === undefined) return null;
       const read = yield* forwarding.readThread(
         followScope(scope.thread, remote),
         remote.environmentId,
@@ -1007,6 +1154,29 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => null),
   );
+
+  /**
+   * Follows an open task after a restart. A handoff whose launch was never confirmed is
+   * settled with nothing to stop: its caller's session ended with the restart, so nothing
+   * retries it with the same key, and there is no thread there to reach.
+   */
+  const resumeOpen = (parentThreadId: ThreadId, taskId: NodeId) =>
+    readTask(parentThreadId, taskId).pipe(
+      Effect.flatMap(({ task }) =>
+        task?.remoteChild === undefined || isLaunched(task.remoteChild)
+          ? followOne(parentThreadId, taskId)
+          : complete(
+              parentThreadId,
+              taskId,
+              task.result === null ? "failed" : terminalStatus(task.status),
+              task.result ??
+                `The handoff to ${task.remoteChild.label} was interrupted before it confirmed the launch, so the task may have started there.`,
+              "stopped",
+              task.remoteChild.stopCount,
+            ),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
 
   const start: RemoteDelegation["Service"]["start"] = () =>
     forkParked(
@@ -1025,7 +1195,7 @@ const make = Effect.gen(function* () {
         const open = yield* projections.getOpenRemoteDelegatedTasks;
         yield* Effect.forEach(
           open,
-          ({ parentThreadId, taskId }) => followOne(parentThreadId, taskId),
+          ({ parentThreadId, taskId }) => resumeOpen(parentThreadId, taskId),
           {
             concurrency: "unbounded",
             discard: true,
@@ -1034,7 +1204,15 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({
+    delegate,
+    handoff,
+    guardsLaunches,
+    followUp,
+    cancel,
+    runStatus,
+    start,
+  });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */
@@ -1051,6 +1229,21 @@ const isTerminal = (status: string) =>
   status === "cancelled" ||
   status === "interrupted" ||
   status === "rolled_back";
+
+const cancelledStatus = (status: string): OrchestratorMcpTaskCancelResult["status"] =>
+  status === "completed" || status === "failed" || status === "interrupted" ? status : "cancelled";
+
+const recordCancelFailure = (taskId: NodeId) => (cause: unknown) =>
+  Effect.logWarning("remote-delegation.cancel-record-failed", { taskId, cause }).pipe(
+    Effect.andThen(
+      Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Unable to record the cancellation.",
+        }),
+      ),
+    ),
+  );
 
 const terminalStatus = (status: string): "completed" | "failed" | "cancelled" | "interrupted" =>
   status === "completed" || status === "failed" || status === "interrupted" ? status : "cancelled";

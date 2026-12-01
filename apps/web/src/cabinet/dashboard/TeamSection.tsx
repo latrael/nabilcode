@@ -102,6 +102,9 @@ export function TeamSection(props: {
                 title: task.title,
                 detail: [
                   task.memberLabel,
+                  task.environment === undefined
+                    ? undefined
+                    : gt("on {environment}", { environment: task.environment }),
                   project,
                   task.status === "queued" || task.startedAt === null
                     ? gt("queued")

@@ -241,6 +241,11 @@ it.effect(
       });
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
+      // What `linkLaunchesGuarded` promises a linked environment launching here without a thread.
+      expect(belowCeiling.launched[0]?.initialMessage).toMatchObject({
+        untrusted: true,
+        unattended: true,
+      });
 
       const aboveCeiling = yield* launchWith("auto-accept-edits", "full-access", {
         title: "Fix",

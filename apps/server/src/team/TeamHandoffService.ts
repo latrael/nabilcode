@@ -16,6 +16,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { selectTeamTarget } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -35,6 +36,7 @@ import { dispatchFailure, unavailable } from "../mcp/threadAccess.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -59,20 +61,25 @@ export const TeamAssignInput = Schema.Struct({
 });
 export type TeamAssignInput = typeof TeamAssignInput.Type;
 
+const TeamAssignedFallback = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  environmentId: Schema.optionalKey(EnvironmentId),
+});
+
 export const TeamAssignedTask = Schema.Struct({
   member: Schema.String,
   taskId: NodeId,
+  /** Null for a task on a linked environment. */
   childThreadId: Schema.NullOr(ThreadId),
   projectId: ProjectId,
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
-  fellBackFrom: Schema.optionalKey(
-    Schema.Struct({
-      providerInstanceId: ProviderInstanceId,
-      model: Schema.String,
-      environmentId: Schema.optionalKey(EnvironmentId),
-    }),
-  ),
+  /** The linked environment the task runs on; absent for one here. */
+  environmentId: Schema.optionalKey(EnvironmentId),
+  /** Why a linked environment did not start the task. Assign again with a new request id to fall back. */
+  error: Schema.optionalKey(Schema.String),
+  fellBackFrom: Schema.optionalKey(TeamAssignedFallback),
 });
 export type TeamAssignedTask = typeof TeamAssignedTask.Type;
 
@@ -129,6 +136,27 @@ const failure = (code: OrchestratorMcpFailure["code"], message: string) =>
 
 const stablePart = (value: string) => encodeURIComponent(value);
 
+const assignedFallback = (
+  fallback:
+    | {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly environmentId?: EnvironmentId;
+      }
+    | undefined,
+): Pick<TeamAssignedTask, "fellBackFrom"> =>
+  fallback === undefined
+    ? {}
+    : {
+        fellBackFrom: {
+          providerInstanceId: fallback.instanceId,
+          model: fallback.model,
+          ...(fallback.environmentId === undefined
+            ? {}
+            : { environmentId: fallback.environmentId }),
+        },
+      };
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -141,6 +169,7 @@ const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const teamService = yield* TeamService.TeamService;
+  const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
   const records = threads.getThreadRecords;
@@ -384,6 +413,47 @@ const make = Effect.gen(function* () {
                   }),
                 ),
               );
+        const commandId = CommandId.make(
+          [
+            "command",
+            "mcp",
+            stablePart(scope.requestNamespace),
+            "team-assign",
+            stablePart(requestKey),
+            String(index),
+          ].join(":"),
+        );
+        const replaying = yield* threads.hasReceipt(commandId);
+        // A retry of a handoff to a linked environment resumes the destination it recorded,
+        // whatever is reachable now, so it never starts a second copy on a fallback.
+        if (replaying) {
+          const { subagents } = yield* records(scope.thread.threadId, ["subagents"], {
+            subagentIds: [IdAllocator.derive.delegatedTaskNode({ commandId })],
+          }).pipe(Effect.mapError(unavailable));
+          const recorded = subagents[0];
+          if (recorded?.remoteChild !== undefined) {
+            return {
+              kind: "linked" as const,
+              member,
+              projectId,
+              commandId,
+              input: {
+                commandId,
+                parentRunId: parentRun.id,
+                parentNodeId,
+                projectId,
+                task: recorded.prompt,
+                environmentId: recorded.remoteChild.environmentId,
+                label: recorded.remoteChild.label,
+                modelSelection: recorded.modelSelection ?? {
+                  instanceId: recorded.providerInstanceId,
+                  model: recorded.model ?? "",
+                },
+                team: recorded.team ?? { memberId: member.id },
+              } satisfies RemoteDelegation.RemoteHandoffInput,
+            };
+          }
+        }
         const blocked = new Set<(typeof member.chain)[number]>();
         const localTargets = member.chain.filter(
           ({ environmentId }) =>
@@ -418,13 +488,7 @@ const make = Effect.gen(function* () {
             eligible: (selection) => !blocked.has(selection),
           },
         );
-        if (selected.type === "linked") {
-          return yield* failure(
-            "provider_unavailable",
-            `Team handoffs to linked environment "${selected.label}" are not yet supported. Add an available model on this environment to ${member.label}'s chain.`,
-          );
-        }
-        if (selected.type !== "selected") {
+        if (selected.type === "unavailable") {
           if (blocked.size === localTargets.length && admissionMessage !== undefined) {
             return yield* failure("provider_unavailable", admissionMessage);
           }
@@ -433,31 +497,30 @@ const make = Effect.gen(function* () {
             `${member.label} has no model with usage left${selected.nextResetAt === undefined ? "" : ` until ${selected.nextResetAt}`}.`,
           );
         }
-        const target = providers.find(
-          (provider) => provider.instanceId === selected.selection.instanceId,
-        );
-        const runtimeMode = yield* resolveRuntimeMode(parent.thread.runtimeMode, undefined, {
-          modelSelection: selected.selection,
-          supportedRuntimeModes: target?.supportedRuntimeModes,
-        });
-        const commandId = CommandId.make(
-          [
-            "command",
-            "mcp",
-            stablePart(scope.requestNamespace),
-            "team-assign",
-            stablePart(requestKey),
-            String(index),
-          ].join(":"),
-        );
-        const workspaceStrategy =
-          assignment.isolation === "worktree" && !(yield* threads.hasReceipt(commandId))
-            ? yield* worktreeBase({
-                projectId,
-                parentProjectId: parent.thread.projectId,
-                parentWorktreePath: parent.thread.worktreePath,
-              })
-            : undefined;
+        if (selected.type === "linked") {
+          const where = `${member.label}'s next model is on ${selected.label}`;
+          if (assignment.asProjectLead === true) {
+            return yield* failure(
+              "invalid_request",
+              `${where}, and a project lead runs on this environment.`,
+            );
+          }
+          if (assignment.isolation === "worktree") {
+            return yield* failure(
+              "invalid_request",
+              `${where}, where a task runs in that project's checkout. Use isolation "shared".`,
+            );
+          }
+          if (
+            (untrusted || unattended) &&
+            !(yield* remoteDelegation.guardsLaunches(scope, selected.selection.environmentId))
+          ) {
+            return yield* failure(
+              "capability_denied",
+              `${where}, which runs a T3 Code version that cannot keep this work marked ${untrusted ? "untrusted" : "unattended"}. Update T3 Code there, or assign a member with a model on this environment.`,
+            );
+          }
+        }
         const instructions = [
           member.instructions.trim(),
           assignment.asProjectLead === true
@@ -466,9 +529,72 @@ const make = Effect.gen(function* () {
         ]
           .filter((part) => part !== "")
           .join("\n\n");
+        const task =
+          instructions.length === 0 ? assignment.task : `${instructions}\n\n${assignment.task}`;
+        const teamTask = {
+          memberId: member.id,
+          role: member.role,
+          assignmentOffset: instructions === "" ? 0 : instructions.length + 2,
+          ...(assignment.isolation === undefined ? {} : { isolation: assignment.isolation }),
+          ...(replacement === undefined ? {} : { reassignedFrom: replacement.taskId }),
+          ...(assignment.asProjectLead === true ? { projectLead: true as const } : {}),
+          ...(selected.fellBackFrom === undefined
+            ? {}
+            : {
+                fallbackFrom: {
+                  instanceId: selected.fellBackFrom.instanceId,
+                  model: selected.fellBackFrom.model,
+                  ...(selected.fellBackFrom.environmentId === undefined
+                    ? {}
+                    : { environmentId: selected.fellBackFrom.environmentId }),
+                },
+              }),
+        };
+        if (selected.type === "linked") {
+          const { environmentId, ...modelSelection } = selected.selection;
+          return {
+            kind: "linked" as const,
+            member,
+            projectId,
+            commandId,
+            input: {
+              commandId,
+              parentRunId: parentRun.id,
+              parentNodeId,
+              projectId,
+              task,
+              ...(assignment.title === undefined ? {} : { title: assignment.title }),
+              environmentId,
+              label: selected.label,
+              modelSelection,
+              team: {
+                ...teamTask,
+                ...(untrusted ? { untrusted: true as const } : {}),
+                ...(unattended ? { unattended: true as const } : {}),
+              },
+            } satisfies RemoteDelegation.RemoteHandoffInput,
+          };
+        }
+        const target = providers.find(
+          (provider) => provider.instanceId === selected.selection.instanceId,
+        );
+        const runtimeMode = yield* resolveRuntimeMode(parent.thread.runtimeMode, undefined, {
+          modelSelection: selected.selection,
+          supportedRuntimeModes: target?.supportedRuntimeModes,
+        });
+        const workspaceStrategy =
+          assignment.isolation === "worktree" && !replaying
+            ? yield* worktreeBase({
+                projectId,
+                parentProjectId: parent.thread.projectId,
+                parentWorktreePath: parent.thread.worktreePath,
+              })
+            : undefined;
         return {
+          kind: "local" as const,
           member,
           projectId,
+          commandId,
           selected,
           command: {
             type: "delegated_task.request" as const,
@@ -478,8 +604,7 @@ const make = Effect.gen(function* () {
             parentThreadId: scope.thread.threadId,
             parentRunId: parentRun.id,
             parentNodeId,
-            task:
-              instructions.length === 0 ? assignment.task : `${instructions}\n\n${assignment.task}`,
+            task,
             ...(assignment.title === undefined ? {} : { title: assignment.title }),
             modelSelection: selected.selection,
             runtimeMode,
@@ -489,62 +614,50 @@ const make = Effect.gen(function* () {
             ...(untrusted ? { untrusted: true as const } : {}),
             ...(unattended ? { unattended: true as const } : {}),
             ...(projectId === parent.thread.projectId ? {} : { projectId }),
-            team: {
-              memberId: member.id,
-              role: member.role,
-              assignmentOffset: instructions === "" ? 0 : instructions.length + 2,
-              ...(assignment.isolation === undefined ? {} : { isolation: assignment.isolation }),
-              ...(replacement === undefined ? {} : { reassignedFrom: replacement.taskId }),
-              ...(assignment.asProjectLead === true ? { projectLead: true as const } : {}),
-              ...(selected.fellBackFrom === undefined
-                ? {}
-                : {
-                    fallbackFrom: {
-                      instanceId: selected.fellBackFrom.instanceId,
-                      model: selected.fellBackFrom.model,
-                      ...(selected.fellBackFrom.environmentId === undefined
-                        ? {}
-                        : { environmentId: selected.fellBackFrom.environmentId }),
-                    },
-                  }),
-            },
+            team: teamTask,
           },
         };
       }),
     );
 
-    if (replacement !== undefined && !(yield* threads.hasReceipt(planned[0]!.command.commandId))) {
+    if (replacement !== undefined && !(yield* threads.hasReceipt(planned[0]!.commandId))) {
       yield* replacement.cancel;
     }
-    const tasks = yield* Effect.forEach(planned, ({ member, projectId, selected, command }) =>
-      ThreadLaunchService.requestDelegatedTask(command).pipe(
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-        Effect.provideService(ThreadLaunchService.ThreadLaunchService, threadLaunch),
-        Effect.mapError((error) =>
-          error._tag === "DelegatedTaskNotProjectedError"
-            ? failure("orchestration_error", error.message)
-            : dispatchFailure(error),
-        ),
-        Effect.map(({ taskId, childThreadId }): TeamAssignedTask => ({
-          member: member.id,
-          taskId,
-          childThreadId,
-          projectId,
-          providerInstanceId: selected.selection.instanceId,
-          model: selected.selection.model,
-          ...(selected.fellBackFrom === undefined
-            ? {}
-            : {
-                fellBackFrom: {
-                  providerInstanceId: selected.fellBackFrom.instanceId,
-                  model: selected.fellBackFrom.model,
-                  ...(selected.fellBackFrom.environmentId === undefined
-                    ? {}
-                    : { environmentId: selected.fellBackFrom.environmentId }),
-                },
-              }),
-        })),
-      ),
+    const tasks = yield* Effect.forEach(
+      planned,
+      (plan): Effect.Effect<TeamAssignedTask, OrchestratorMcpFailure> =>
+        plan.kind === "linked"
+          ? remoteDelegation.handoff(scope, plan.input).pipe(
+              Effect.map((task) => ({
+                member: plan.member.id,
+                taskId: task.id,
+                childThreadId: null,
+                projectId: plan.projectId,
+                providerInstanceId: task.providerInstanceId,
+                model: task.modelSelection?.model ?? task.model ?? plan.input.modelSelection.model,
+                environmentId: plan.input.environmentId,
+                ...(task.status === "failed" && task.result !== null ? { error: task.result } : {}),
+                ...assignedFallback(task.team?.fallbackFrom),
+              })),
+            )
+          : ThreadLaunchService.requestDelegatedTask(plan.command).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.provideService(ThreadLaunchService.ThreadLaunchService, threadLaunch),
+              Effect.mapError((error) =>
+                error._tag === "DelegatedTaskNotProjectedError"
+                  ? failure("orchestration_error", error.message)
+                  : dispatchFailure(error),
+              ),
+              Effect.map(({ taskId, childThreadId }) => ({
+                member: plan.member.id,
+                taskId,
+                childThreadId,
+                projectId: plan.projectId,
+                providerInstanceId: plan.selected.selection.instanceId,
+                model: plan.selected.selection.model,
+                ...assignedFallback(plan.selected.fellBackFrom),
+              })),
+            ),
     );
     return { tasks };
   });
@@ -581,9 +694,22 @@ const make = Effect.gen(function* () {
       const store = yield* ProjectionStoreV2.ProjectionStoreV2;
       const task = yield* store.getSubagent(input.taskId).pipe(Effect.mapError(unavailable));
       const notFound = failure("task_not_found", "That task is outside your team ledger.");
-      if (task?.team === undefined || task.origin !== "app_owned" || task.childThreadId === null) {
+      if (
+        task?.team === undefined ||
+        task.origin !== "app_owned" ||
+        (task.childThreadId === null && task.remoteChild === undefined)
+      ) {
         return yield* notFound;
       }
+      const { childThreadId } = task;
+      /** A linked task's guards travel with its record; a local one's on its child's messages. */
+      const originalProvenance =
+        childThreadId === null
+          ? Effect.succeed({
+              unattended: task.team.unattended === true,
+              untrusted: task.team.untrusted === true,
+            } satisfies RunProvenance)
+          : taskProvenance(childThreadId);
       const owner =
         task.threadId === parent.thread.id
           ? parent.thread
@@ -614,6 +740,12 @@ const make = Effect.gen(function* () {
           : 0);
       const assignmentText = task.prompt.slice(assignmentOffset);
       if (input.action === "reopen") {
+        if (childThreadId === null) {
+          return yield* failure(
+            "invalid_request",
+            `This task ran on ${task.remoteChild?.label ?? "a linked environment"}. Reassign it, or follow up in its thread there.`,
+          );
+        }
         if (task.result === null || task.completedAt === null) {
           return yield* failure(
             "invalid_request",
@@ -621,7 +753,7 @@ const make = Effect.gen(function* () {
           );
         }
         const caught = yield* provenanceFor(authorization);
-        const original = yield* taskProvenance(task.childThreadId);
+        const original = yield* taskProvenance(childThreadId);
         const provenance = {
           unattended: caught.unattended || original.unattended,
           untrusted: caught.untrusted || original.untrusted,
@@ -632,7 +764,7 @@ const make = Effect.gen(function* () {
         const followUp = yield* orchestrator.sendToThread(
           scope,
           {
-            threadId: task.childThreadId,
+            threadId: childThreadId,
             message: input.text ?? assignmentText,
             mode: "queue",
             clientRequestId: actionKey,
@@ -666,7 +798,6 @@ const make = Effect.gen(function* () {
             `This task was reassigned to ${existing.team.memberId}. Use taskId ${existing.id}.`,
           );
         }
-        const fallback = existing.team.fallbackFrom;
         return {
           action: input.action,
           task: {
@@ -676,23 +807,16 @@ const make = Effect.gen(function* () {
             projectId,
             providerInstanceId: existing.providerInstanceId,
             model: existing.modelSelection?.model ?? existing.model ?? "",
-            ...(fallback === undefined
+            ...(existing.remoteChild === undefined
               ? {}
-              : {
-                  fellBackFrom: {
-                    providerInstanceId: fallback.instanceId,
-                    model: fallback.model,
-                    ...(fallback.environmentId === undefined
-                      ? {}
-                      : { environmentId: fallback.environmentId }),
-                  },
-                }),
+              : { environmentId: existing.remoteChild.environmentId }),
+            ...assignedFallback(existing.team.fallbackFrom),
           },
         };
       }
       const child =
-        task.team.isolation === undefined
-          ? yield* store.getThreadShell(task.childThreadId).pipe(Effect.mapError(unavailable))
+        task.team.isolation === undefined && childThreadId !== null
+          ? yield* store.getThreadShell(childThreadId).pipe(Effect.mapError(unavailable))
           : null;
       const { tasks } = yield* assign(
         scope,
@@ -708,7 +832,7 @@ const make = Effect.gen(function* () {
             },
           ],
         },
-        { taskId: task.id, cancel, provenance: yield* taskProvenance(task.childThreadId) },
+        { taskId: task.id, cancel, provenance: yield* originalProvenance },
       );
       return { action: input.action, task: tasks[0]! };
     },

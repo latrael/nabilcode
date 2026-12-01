@@ -314,6 +314,19 @@ describe("team target selection", () => {
     ).toEqual({ type: "selected", selection: agy, fellBackFrom: first });
   });
 
+  it("picks a reachable linked target in chain order", () => {
+    const onPc = { instanceId: openCode.instanceId, model: localModel, environmentId: pc };
+    const options = { thresholdPercent: 85, reachableEnvironments: new Map([[pc, "PC"]]) };
+    expect(selectTeamTarget({ chain: [onPc, agy] }, [antigravity()], now, options)).toEqual({
+      type: "linked",
+      selection: onPc,
+      label: "PC",
+    });
+    expect(
+      selectTeamTarget({ chain: [codex, onPc, agy] }, [spent(90), antigravity()], now, options),
+    ).toEqual({ type: "linked", selection: onPc, label: "PC", fellBackFrom: codex });
+  });
+
   it("uses a target again once its window has reset", () => {
     const providers = [spent(100), antigravity()];
     const later = Date.parse("2026-09-03T14:00:01.000Z");

@@ -901,7 +901,8 @@ const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
  */
 export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  /** Absent while a Team handoff, recorded before its launch, waits for that environment to accept it. */
+  threadId: Schema.optional(ThreadId),
   label: Schema.String,
   /** The title it launched with there; absent on tasks recorded before it was kept. */
   title: Schema.optional(Schema.String),
@@ -932,6 +933,12 @@ export const OrchestrationV2TeamTask = Schema.Struct({
   reassignedFrom: Schema.optional(NodeId),
   /** The member leads a team in its project and may assign members there. */
   projectLead: Schema.optional(Schema.Literal(true)),
+  /**
+   * The guards a task on a linked environment was handed off under, so a reassignment keeps
+   * them. A task here keeps them on its child's messages instead.
+   */
+  untrusted: Schema.optional(Schema.Literal(true)),
+  unattended: Schema.optional(Schema.Literal(true)),
   fallbackFrom: Schema.optional(
     Schema.Struct({
       instanceId: ProviderInstanceId,
@@ -3738,10 +3745,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     ),
   }),
   /**
-   * Records a delegated task that runs in a linked environment: the task, its
-   * node and its turn item on the parent, as `delegated_task.request` does,
-   * without a child thread here. `remoteChild` is the thread already launched
-   * there. The ids derive from `commandId`, so a retry records nothing new.
+   * Records a task that runs in a linked environment, as `delegated_task.request` does but
+   * with no child thread here. `remoteChild` is the thread launched there, or for a Team
+   * handoff only its destination until `delegated_task.remote.launched`. Ids derive from
+   * `commandId`, so a retry records nothing new.
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.request"),
@@ -3755,6 +3762,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     modelSelection: ModelSelection,
     remoteChild: OrchestrationV2RemoteTaskChild,
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    team: Schema.optional(OrchestrationV2TeamTask),
+  }),
+  /**
+   * The thread there that a remote task recorded before its launch now runs as. A task
+   * cancelled or stopped meanwhile keeps its result; its follower then stops that thread.
+   */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.launched"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    threadId: ThreadId,
+    runId: Schema.optional(RunId),
   }),
   /**
    * Completes a delegated task that ran in a linked environment, with what its
