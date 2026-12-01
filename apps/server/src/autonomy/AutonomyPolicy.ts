@@ -3,13 +3,14 @@ import {
   AutonomyAuditEntry,
   AutonomyAuditError,
   type AutonomyAuditStatus,
-  type AutonomyAskFirst,
   type AutonomyQuietHours,
   type AutonomyResolvedBy,
   type AutonomySnapshot,
   type RunId,
+  type ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -27,18 +29,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import { activeRun, runProvenance } from "./runProvenance.ts";
 
 /** Under the 65-minute budget T3 gives its own MCP tools, so the caller hears the answer. */
-export const APPROVAL_TIMEOUT = Duration.minutes(60);
+const APPROVAL_TIMEOUT = Duration.minutes(60);
 const RETENTION = Duration.days(90);
 const SNAPSHOT_SIZE = 200;
-
-const ASK_FIRST_KEY = {
-  "send-message": "sendMessage",
-  merge: "merge",
-  "push-default-branch": "pushDefaultBranch",
-  delete: "delete",
-  spend: "spend",
-  irreversible: "irreversible",
-} as const satisfies Record<AutonomyActionKind, keyof AutonomyAskFirst>;
 
 export interface GatedAction {
   readonly kind: AutonomyActionKind;
@@ -48,15 +41,26 @@ export interface GatedAction {
   readonly target: string;
   /** The calling thread; null for an outside MCP client, which always asks. */
   readonly threadId: ThreadId | null;
-  /** The run asking; the thread's newest active run when omitted. */
-  readonly runId?: RunId | undefined;
+  readonly providerInstanceId?: ProviderInstanceId;
+  readonly providerSessionId?: string;
 }
 
-export interface ToolAction {
-  readonly tool: string;
-  readonly target: string;
+type Caller = Pick<GatedAction, "threadId" | "providerInstanceId" | "providerSessionId">;
+
+interface ActionTrace {
   readonly threadId: ThreadId | null;
-  readonly succeeded: boolean;
+  readonly runId: RunId | null;
+  readonly untrusted: boolean;
+  readonly unattended: boolean;
+}
+
+export class AutonomyCallerInactive extends Schema.TaggedError<AutonomyCallerInactive>()(
+  "AutonomyCallerInactive",
+  {},
+) {
+  override get message(): string {
+    return "The requesting run or provider session has ended.";
+  }
 }
 
 export class AutonomyApprovalDenied extends Schema.TaggedError<AutonomyApprovalDenied>()(
@@ -102,25 +106,26 @@ const AuditRow = Schema.Struct({
   resolved_at: Schema.NullOr(Schema.String),
 });
 const decodeEntry = Schema.decodeUnknownEffect(AutonomyAuditEntry);
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(AuditRow));
 
 export class AutonomyPolicy extends Context.Service<
   AutonomyPolicy,
   {
-    /**
-     * Waits for the owner unless the action's "ask first" setting is off and the run is trusted.
-     * Fails with `AutonomyApprovalDenied` when the owner declines or does not answer in time.
-     */
+    /** Waits for one owner decision before the action may run. */
     readonly requireApproval: (
       action: GatedAction,
-    ) => Effect.Effect<void, AutonomyApprovalDenied | AutonomyAuditError>;
+    ) => Effect.Effect<void, AutonomyApprovalDenied | AutonomyCallerInactive | AutonomyAuditError>;
     /** Answers a pending approval once; false when it was already answered or has expired. */
     readonly respond: (input: {
       readonly id: string;
       readonly decision: "allow" | "deny";
       readonly via: "app" | "telegram";
     }) => Effect.Effect<boolean, AutonomyAuditError>;
-    /** Records a change made through a T3 tool when no one was there to make it. */
-    readonly recordToolAction: (action: ToolAction) => Effect.Effect<void, AutonomyAuditError>;
+    readonly trace: (caller: Caller) => Effect.Effect<ActionTrace, AutonomyAuditError>;
+    readonly recordToolAction: (
+      action: { readonly tool: string; readonly target: string; readonly succeeded: boolean },
+      trace: ActionTrace,
+    ) => Effect.Effect<void, AutonomyAuditError>;
     readonly snapshot: Effect.Effect<AutonomySnapshot, AutonomyAuditError>;
     /** The snapshot now and after every change. */
     readonly subscribe: Stream.Stream<AutonomySnapshot, AutonomyAuditError>;
@@ -134,9 +139,10 @@ export class AutonomyPolicy extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const sessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
-  const changes = yield* PubSub.unbounded<void>();
+  const changes = yield* PubSub.sliding<void>(1);
   const openedHub = yield* PubSub.unbounded<AutonomyAuditEntry>();
   const waiting = new Map<string, Deferred.Deferred<"allow" | "deny">>();
 
@@ -193,28 +199,39 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  // Untrusted when nothing vouches for the caller: no thread, or no live run to trace.
-  const provenance = Effect.fn("AutonomyPolicy.provenance")(
-    function* (threadId: ThreadId | null, runId: RunId | undefined) {
-      if (threadId === null) return { runId: null, untrusted: true };
-      const run =
-        runId === undefined
-          ? yield* activeRun(threadId)
-          : (yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] })).runs[0];
-      if (run === undefined) return { runId: runId ?? null, untrusted: true };
-      const { untrusted } = yield* runProvenance(threadId, run);
-      return { runId: run.id, untrusted };
+  const currentRun = Effect.fn("AutonomyPolicy.currentRun")(
+    function* (caller: Caller) {
+      if (caller.threadId === null) return undefined;
+      if (caller.providerSessionId !== undefined) {
+        if (Option.isNone(sessions)) return undefined;
+        const session = yield* sessions.value.read(caller.threadId);
+        if (session?.providerSessionId !== caller.providerSessionId) return undefined;
+      }
+      return yield* activeRun(caller.threadId, caller.providerInstanceId);
     },
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+  );
+
+  const trace: AutonomyPolicy["Service"]["trace"] = Effect.fn("AutonomyPolicy.trace")(
+    function* (caller) {
+      const { threadId } = caller;
+      const run = yield* currentRun(caller);
+      if (threadId === null || run === undefined) {
+        return { threadId, runId: null, untrusted: true, unattended: true };
+      }
+      const provenance = yield* runProvenance(threadId, run);
+      return { threadId, runId: run.id, ...provenance };
+    },
+    Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+    Effect.mapError(auditError("read")),
   );
 
   const requireApproval: AutonomyPolicy["Service"]["requireApproval"] = Effect.fn(
     "AutonomyPolicy.requireApproval",
   )(function* (action) {
-    const traced = yield* provenance(action.threadId, action.runId).pipe(
-      Effect.mapError(auditError("read")),
-    );
-    const { autonomy } = yield* settings.getSettings.pipe(Effect.mapError(auditError("read")));
+    const traced = yield* trace(action);
+    if (action.threadId !== null && traced.runId === null)
+      return yield* new AutonomyCallerInactive();
     const id = yield* random.uuidV4();
     const createdAt = yield* nowIso;
     const base = {
@@ -229,14 +246,6 @@ const make = Effect.gen(function* () {
       runId: traced.runId,
       untrusted: traced.untrusted,
     };
-    if (!traced.untrusted && !autonomy.askFirst[ASK_FIRST_KEY[action.kind]]) {
-      return yield* insert({
-        ...base,
-        status: "allowed",
-        resolvedBy: "setting",
-        resolvedAt: createdAt,
-      });
-    }
     const decision = yield* Deferred.make<"allow" | "deny">();
     waiting.set(id, decision);
     const entry: AutonomyAuditEntry = {
@@ -264,42 +273,31 @@ const make = Effect.gen(function* () {
         outcome: answer === "deny" ? "denied" : "expired",
       });
     }
+    if (action.threadId !== null) {
+      const current = yield* currentRun(action).pipe(Effect.mapError(auditError("read")));
+      if (current?.id !== traced.runId) return yield* new AutonomyCallerInactive();
+    }
   });
 
   const respond: AutonomyPolicy["Service"]["respond"] = Effect.fn("AutonomyPolicy.respond")(
     function* (input) {
+      const waiter = waiting.get(input.id);
+      if (waiter === undefined) return false;
       const answered = yield* resolve(
         input.id,
         input.decision === "allow" ? "allowed" : "denied",
         input.via,
       );
-      if (!answered) return false;
-      const waiter = waiting.get(input.id);
-      if (waiter !== undefined) yield* Deferred.succeed(waiter, input.decision);
-      return true;
+      if (answered) yield* Deferred.succeed(waiter, input.decision);
+      return answered;
     },
+    Effect.uninterruptible,
   );
 
   const recordToolAction: AutonomyPolicy["Service"]["recordToolAction"] = Effect.fn(
     "AutonomyPolicy.recordToolAction",
-  )(function* (action) {
-    let runId: RunId | null = null;
-    let untrusted = true;
-    if (action.threadId !== null) {
-      const run = yield* activeRun(action.threadId).pipe(
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-        Effect.mapError(auditError("read")),
-      );
-      // A thread with no live run has no one to answer for; the call itself is refused upstream.
-      if (run === undefined) return;
-      const traced = yield* runProvenance(action.threadId, run).pipe(
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-        Effect.mapError(auditError("read")),
-      );
-      if (!traced.unattended && !traced.untrusted) return;
-      runId = run.id;
-      untrusted = traced.untrusted;
-    }
+  )(function* (action, traced) {
+    if (!traced.unattended && !traced.untrusted) return;
     const createdAt = yield* nowIso;
     yield* insert({
       id: yield* random.uuidV4(),
@@ -309,9 +307,9 @@ const make = Effect.gen(function* () {
       tool: action.tool,
       summary: action.tool,
       target: action.target,
-      threadId: action.threadId,
-      runId,
-      untrusted,
+      threadId: traced.threadId,
+      runId: traced.runId,
+      untrusted: traced.untrusted,
       status: action.succeeded ? "succeeded" : "failed",
       resolvedBy: null,
       resolvedAt: null,
@@ -320,11 +318,16 @@ const make = Effect.gen(function* () {
 
   const snapshot: AutonomyPolicy["Service"]["snapshot"] = Effect.gen(function* () {
     const rows = yield* sql`
-      SELECT * FROM autonomy_audit ORDER BY created_at DESC, id DESC LIMIT ${SNAPSHOT_SIZE}
+      SELECT * FROM (
+        SELECT * FROM autonomy_audit WHERE status = 'pending'
+        UNION ALL
+        SELECT * FROM (
+          SELECT * FROM autonomy_audit WHERE status <> 'pending'
+          ORDER BY created_at DESC, id DESC LIMIT ${SNAPSHOT_SIZE}
+        )
+      ) ORDER BY created_at DESC, id DESC
     `.pipe(Effect.mapError(auditError("read")));
-    const decoded = yield* Schema.decodeUnknownEffect(Schema.Array(AuditRow))(rows).pipe(
-      Effect.mapError(auditError("read")),
-    );
+    const decoded = yield* decodeRows(rows).pipe(Effect.mapError(auditError("read")));
     const entries = yield* Effect.forEach(decoded, (row) =>
       toEntry(row).pipe(Effect.mapError(auditError("read"))),
     );
@@ -346,7 +349,7 @@ const make = Effect.gen(function* () {
 
   const quietHoursActive: AutonomyPolicy["Service"]["quietHoursActive"] = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.option);
-    if (current._tag === "None") return false;
+    if (current._tag === "None") return true;
     const local = yield* DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
     return isWithinQuietHours(
       current.value.autonomy.quietHours,
@@ -369,6 +372,7 @@ const make = Effect.gen(function* () {
   return AutonomyPolicy.of({
     requireApproval,
     respond,
+    trace,
     recordToolAction,
     snapshot,
     subscribe,

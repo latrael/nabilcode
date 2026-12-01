@@ -28,6 +28,8 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
+import { runProvenanceWith } from "../autonomy/runProvenance.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -174,6 +176,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
+  | RunAdmission.RunAdmission
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProviderAuthService.ProviderAuthService
@@ -186,6 +189,8 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const admission = yield* RunAdmission.RunAdmission;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -787,6 +792,39 @@ export const layer: Layer.Layer<
         });
         if (!repaired.committed) return;
       }
+      if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const admitted = yield* Effect.gen(function* () {
+        const { unattended } = yield* runProvenanceWith(
+          projectionStore.getThreadRecords,
+          projection.thread.id,
+          run,
+        );
+        if (!unattended) return;
+        const { team } = yield* settings.getSettings;
+        const role = yield* RunAdmission.runTeamRole(
+          projectionStore.getThreadRecords,
+          projection.thread,
+          team,
+        );
+        yield* admission.reserve({ modelSelection: run.modelSelection, role, runId: run.id });
+      }).pipe(Effect.result);
+      if (admitted._tag === "Failure") {
+        const failure = admitted.failure;
+        if (failure._tag !== "RunAdmissionBlocked" && input.willRetry === true) {
+          return yield* failure;
+        }
+        yield* settleStartFailure({
+          signal: "unattended-run-blocked",
+          title: "Unattended run could not start",
+          error: failure,
+          message:
+            failure._tag === "RunAdmissionBlocked" || failure._tag === "RunAdmissionUnavailable"
+              ? failure.message
+              : "Could not verify the unattended run policy.",
+        });
+        return;
+      }
+      if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // Opening a session does not prompt the provider, so the workspace is still unchanged.
       const baseline = yield* runExecution.forkBaseline({
         appThread: projection.thread,

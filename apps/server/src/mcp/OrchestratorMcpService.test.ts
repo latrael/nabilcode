@@ -1510,8 +1510,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           rootNodeId: parentNodeId,
           providerInstanceId: codexInstanceId,
           modelSelection,
+          userMessageId: MessageId.make("mcp-parent-input"),
         },
       ],
+      messages: [{ id: MessageId.make("mcp-parent-input"), creationSource: "web" }],
       contextTransfers: [],
       subagents,
     }) as unknown as OrchestrationV2ThreadProjection;

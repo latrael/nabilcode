@@ -154,6 +154,7 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   /** From a webhook, email, issue or external agent; see `runProvenance`. */
   readonly untrusted?: true;
+  readonly unattended?: true;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
@@ -932,6 +933,7 @@ const make = Effect.gen(function* () {
       messageId: input.messageId,
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.untrusted ? { untrusted: true } : {}),
+      ...(input.unattended ? { unattended: true } : {}),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       text: input.text,

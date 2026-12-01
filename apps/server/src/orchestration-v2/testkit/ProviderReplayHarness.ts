@@ -1,3 +1,4 @@
+import * as RunAdmission from "../../autonomy/RunAdmission.ts";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -437,6 +438,7 @@ export function layerWithRegistry<Error>(
   const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        RunAdmission.layer.pipe(Layer.provide(Layer.merge(layerDatabase, layerServerSettings))),
         layerContextHandoffServiceProvided,
         layerEventSinkProvided,
         IdAllocator.layer,

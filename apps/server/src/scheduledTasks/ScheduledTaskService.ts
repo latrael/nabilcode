@@ -1029,8 +1029,8 @@ export const layer = Layer.effect(
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = webhook?.prompt ?? active.prompt;
-        // A webhook's payload comes from outside, so its run cannot act without asking.
-        const untrusted = webhook === undefined ? {} : { untrusted: true as const };
+        const untrusted =
+          webhook !== undefined || active.createdBy === "agent" ? { untrusted: true as const } : {};
         const threadMode = scheduledTaskThreadMode(active);
 
         // A bound thread can move to another project (No project to a project) while

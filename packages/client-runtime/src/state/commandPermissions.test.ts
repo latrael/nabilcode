@@ -101,6 +101,27 @@ describe("command permissions", () => {
     }),
   );
 
+  it.effect("requires the destination settings grant to answer an autonomy approval", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const approval = createCommandPermissions(runtime, WS_METHODS.autonomyRespond);
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      expect(registry.get(approval.permissionAtom(env))).toBe(false);
+      const error = yield* approval.authorize(registry, env).pipe(Effect.flip);
+      expect(error.requiredPermission).toBe(AuthSettingsWriteScope);
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthSettingsWriteScope],
+          permissions: [AuthSettingsWriteScope],
+        }),
+      );
+      expect(registry.get(approval.permissionAtom(env))).toBe(true);
+      yield* approval.authorize(registry, env);
+    }),
+  );
+
   it.effect("requires the destination preview grant to close a browser tab", () =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -210,7 +231,6 @@ describe("command permissions", () => {
     WS_METHODS.cabinetRejectProposal,
     WS_METHODS.cabinetIngestProject,
     WS_METHODS.cabinetUnlinkProject,
-    WS_METHODS.autonomyRespond,
   ])("uses the target grant for both availability and execution of %s", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;

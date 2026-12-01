@@ -80,6 +80,7 @@ export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly untrusted?: true;
+  readonly unattended?: true;
   readonly senderThreadId?: ThreadId;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -257,10 +258,16 @@ export const requestDelegatedTask = Effect.fn("ThreadLaunchService.requestDelega
     const { runs } = yield* threads.getThreadRecords(command.parentThreadId, ["runs"], {
       runIds: [command.parentRunId],
     });
-    const untrusted =
-      command.untrusted === true ||
-      (runs[0] !== undefined && (yield* runProvenance(command.parentThreadId, runs[0])).untrusted);
-    const result = yield* threads.dispatch(untrusted ? { ...command, untrusted: true } : command);
+    const parent = runs[0];
+    const provenance =
+      parent === undefined
+        ? { untrusted: true, unattended: true }
+        : yield* runProvenance(command.parentThreadId, parent);
+    const result = yield* threads.dispatch({
+      ...command,
+      ...(provenance.untrusted ? { untrusted: true } : {}),
+      ...(provenance.unattended ? { unattended: true } : {}),
+    });
     const taskEvent = result.storedEvents.find(
       (stored) =>
         stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
@@ -1321,6 +1328,7 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
                 ...(input.initialMessage.untrusted ? { untrusted: true as const } : {}),
+                ...(input.initialMessage.unattended ? { unattended: true as const } : {}),
                 ...(input.initialMessage.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: input.initialMessage.senderThreadId }),

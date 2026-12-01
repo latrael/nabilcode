@@ -57,6 +57,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { TeamMemberRole } from "./settings.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -924,6 +925,7 @@ export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChi
 /** A task the Team Lead handed to a roster member, and the chain entry it stood in for. */
 export const OrchestrationV2TeamTask = Schema.Struct({
   memberId: TrimmedNonEmptyString,
+  role: Schema.optional(TeamMemberRole),
   /** The member leads a team in its project and may assign members there. */
   projectLead: Schema.optional(Schema.Literal(true)),
   fallbackFrom: Schema.optional(
@@ -1409,6 +1411,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
    * holds one never acts on approval-gated actions without asking.
    */
   untrusted: Schema.optional(Schema.Literal(true)),
+  unattended: Schema.optional(Schema.Literal(true)),
   /** A scheduled delivery that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
@@ -3163,6 +3166,7 @@ export const OrchestrationV2Command = Schema.Union([
         titleSeed: Schema.optional(TrimmedNonEmptyString),
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         untrusted: OrchestrationV2ConversationMessage.fields.untrusted,
+        unattended: OrchestrationV2ConversationMessage.fields.unattended,
         senderThreadId: Schema.optional(ThreadId),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -3399,6 +3403,7 @@ export const OrchestrationV2Command = Schema.Union([
     ...OrchestrationV2CreationFields,
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     untrusted: OrchestrationV2ConversationMessage.fields.untrusted,
+    unattended: OrchestrationV2ConversationMessage.fields.unattended,
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
@@ -3600,6 +3605,7 @@ export const OrchestrationV2Command = Schema.Union([
     team: Schema.optional(OrchestrationV2TeamTask),
     /** The parent run held untrusted input; the child's task message carries it on. */
     untrusted: OrchestrationV2ConversationMessage.fields.untrusted,
+    unattended: OrchestrationV2ConversationMessage.fields.unattended,
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

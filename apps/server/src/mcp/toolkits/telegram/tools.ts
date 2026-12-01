@@ -12,11 +12,7 @@ const TelegramSendTool = Tool.make("t3_telegram_send", {
   parameters: Schema.Struct({
     text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
   }),
-  success: Schema.Struct({
-    sent: Schema.Boolean,
-    /** Why it was not sent, such as the owner's quiet hours. */
-    reason: Schema.optionalKey(Schema.String),
-  }),
+  success: Schema.Struct({ sent: Schema.Boolean }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [

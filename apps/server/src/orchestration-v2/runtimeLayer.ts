@@ -1,3 +1,4 @@
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -169,6 +170,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      RunAdmission.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,

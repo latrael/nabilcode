@@ -443,22 +443,38 @@ const audited =
   (params: P) =>
     McpInvocationContext.McpInvocationContext.pipe(
       Effect.flatMap((scope) =>
-        handle(params).pipe(
-          Effect.onExit((exit) =>
-            policy
-              .recordToolAction({
-                tool,
-                target: auditTarget(params),
-                threadId: scope.thread?.threadId ?? null,
-                succeeded: Exit.isSuccess(exit),
-              })
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not record an unattended tool call", { tool, cause }),
+        Effect.gen(function* () {
+          const trace = yield* policy
+            .trace(
+              scope.thread === undefined
+                ? { threadId: null }
+                : {
+                    threadId: scope.thread.threadId,
+                    providerInstanceId: scope.thread.providerInstanceId,
+                    providerSessionId: scope.thread.providerSessionId,
+                  },
+            )
+            .pipe(Effect.option);
+          if (Option.isNone(trace)) return yield* handle(params);
+          return yield* handle(params).pipe(
+            Effect.onExit((exit) =>
+              policy
+                .recordToolAction(
+                  {
+                    tool,
+                    target: auditTarget(params),
+                    succeeded: Exit.isSuccess(exit),
+                  },
+                  trace.value,
+                )
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Could not record an unattended tool call", { tool, cause }),
+                  ),
                 ),
-              ),
-          ),
-        ),
+            ),
+          );
+        }),
       ),
     );
 

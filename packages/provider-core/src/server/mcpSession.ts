@@ -30,11 +30,6 @@ export interface McpProviderSessionConfig {
    * `toolsAvailable` says whether this agent got the external servers the text may point to.
    */
   readonly firstTurnPriming?: (toolsAvailable: boolean) => Effect.Effect<string | undefined>;
-  /**
-   * Shell command patterns the agent asks the owner about before running, even in full access,
-   * in Claude Code's `permissions.ask` form, such as `Bash(gh pr merge:*)`. Read at session open.
-   */
-  readonly shellAskRules?: Effect.Effect<ReadonlyArray<string>>;
 }
 
 export type ExternalMcpServer =
@@ -56,10 +51,6 @@ export const readExternalMcpServers = (
   agent: string,
 ): Effect.Effect<ReadonlyArray<ExternalMcpServer>> =>
   session?.externalMcpServers?.(agent) ?? Effect.succeed([]);
-
-export const readShellAskRules = (
-  session: McpProviderSessionConfig | undefined,
-): Effect.Effect<ReadonlyArray<string>> => session?.shellAskRules ?? Effect.succeed([]);
 
 /** Priming belongs in the first turn of a fresh native conversation; a fork already has its history. */
 export const readFirstTurnPriming = (

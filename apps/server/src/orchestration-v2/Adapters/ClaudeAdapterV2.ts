@@ -2149,8 +2149,6 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   /** First-turn context from outside T3, such as the thread's Cabinet project. */
   readonly primingText?: string;
-  /** Shell commands to ask the owner about first, added to the settings' `permissions.ask`. */
-  readonly shellAskRules?: ReadonlyArray<string>;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
 }): ClaudeAgentSdkQueryOptions {
@@ -2236,18 +2234,6 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  // A settings file path cannot take extra keys, so its own rules stand alone.
-  const askRules = input.shellAskRules ?? [];
-  const guardedQuerySettings =
-    askRules.length === 0 || typeof effectiveQuerySettings === "string"
-      ? effectiveQuerySettings
-      : ({
-          ...effectiveQuerySettings,
-          permissions: {
-            ...effectiveQuerySettings?.permissions,
-            ask: [...(effectiveQuerySettings?.permissions?.ask ?? []), ...askRules],
-          },
-        } as ClaudeSdkSettings);
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2277,16 +2263,16 @@ export function makeClaudeQueryOptions(input: {
       ? {
           thinking: { type: "adaptive" as const, display: "summarized" as const },
           settings:
-            typeof guardedQuerySettings === "string"
-              ? guardedQuerySettings
+            typeof effectiveQuerySettings === "string"
+              ? effectiveQuerySettings
               : {
-                  ...guardedQuerySettings,
+                  ...effectiveQuerySettings,
                   showThinkingSummaries: true,
                 },
         }
-      : guardedQuerySettings === undefined
+      : effectiveQuerySettings === undefined
         ? {}
-        : { settings: guardedQuerySettings }),
+        : { settings: effectiveQuerySettings }),
     ...(input.onUserDialog === undefined ? {} : { onUserDialog: input.onUserDialog }),
     ...(input.onElicitation === undefined ? {} : { onElicitation: input.onElicitation }),
     ...(input.supportedDialogKinds === undefined
@@ -12711,8 +12697,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, toolSearchOverride, primingText, shellAskRules] =
-            yield* Effect.all(
+          const [appendSystemPromptFileText, toolSearchOverride, primingText] = yield* Effect.all(
             [
               readClaudeAppendSystemPromptFile({
                 settings: adapterOptions.settings,
@@ -12726,7 +12711,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 turnInput,
                 Effect.succeed(externalMcpServers.length > 0),
               ),
-              McpProviderSession.readShellAskRules(mcpSession),
             ],
             { concurrency: "unbounded" },
           );
@@ -12793,7 +12777,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             ...(primingText === undefined ? {} : { primingText }),
-            ...(shellAskRules.length === 0 ? {} : { shellAskRules }),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

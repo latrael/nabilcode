@@ -272,6 +272,16 @@ export const layer = McpToolAccess.toLayer(
               )?.supportedRuntimeModes,
             });
           }
+          const provenance =
+            scope.thread === undefined || Option.isNone(autonomy)
+              ? { untrusted: true, unattended: true }
+              : yield* autonomy.value
+                  .trace({
+                    threadId: scope.thread.threadId,
+                    providerInstanceId: scope.thread.providerInstanceId,
+                    providerSessionId: scope.thread.providerSessionId,
+                  })
+                  .pipe(Effect.mapError(unavailable));
           const result = yield* ThreadMessageIntake.launchThread({
             commandId,
             threadId,
@@ -286,6 +296,8 @@ export const layer = McpToolAccess.toLayer(
               : {
                   initialMessage: {
                     messageId,
+                    ...(provenance.untrusted ? { untrusted: true as const } : {}),
+                    ...(provenance.unattended ? { unattended: true as const } : {}),
                     ...(caller === undefined ? {} : { senderThreadId: caller.id }),
                     text: input.message ?? "",
                     attachments,
@@ -381,17 +393,15 @@ export const layer = McpToolAccess.toLayer(
                   }),
               ),
             );
-            const project = yield* projects
-              .getById(created.projectId)
-              .pipe(
-                Effect.mapError(unavailable),
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () => Effect.fail(unavailable()),
-                    onSome: Effect.succeed,
-                  }),
-                ),
-              );
+            const project = yield* projects.getById(created.projectId).pipe(
+              Effect.mapError(unavailable),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => Effect.fail(unavailable()),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            );
             return {
               ...project,
               ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
@@ -425,9 +435,16 @@ export const layer = McpToolAccess.toLayer(
           });
         const projects = yield* Project.ProjectService;
         const project = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
-        yield* askOwner(autonomy, {
+        if (Option.isNone(project)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The project was not found.",
+          });
+        }
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        yield* askOwner(autonomy, scope, {
           kind: "delete",
-          summary: `Delete project "${Option.isSome(project) ? project.value.title : input.projectId}" and its threads`,
+          summary: `Delete project "${project.value.title}" and its threads`,
           target: input.projectId,
         });
         const clones = yield* ProjectCloneTracker.ProjectCloneTracker;

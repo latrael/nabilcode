@@ -1415,19 +1415,6 @@ export const TeamSettings = Schema.Struct({
 });
 export type TeamSettings = typeof TeamSettings.Type;
 
-const askFirst = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
-
-/** Per action kind: whether an agent waits for the owner before doing it. */
-export const AutonomyAskFirst = Schema.Struct({
-  sendMessage: askFirst,
-  merge: askFirst,
-  pushDefaultBranch: askFirst,
-  delete: askFirst,
-  spend: askFirst,
-  irreversible: askFirst,
-});
-export type AutonomyAskFirst = typeof AutonomyAskFirst.Type;
-
 const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
 
 /** Server local time. A start after the end spans midnight. */
@@ -1438,27 +1425,33 @@ export const AutonomyQuietHours = Schema.Struct({
 });
 export type AutonomyQuietHours = typeof AutonomyQuietHours.Type;
 
-const DEFAULT_AUTONOMY_ASK_FIRST: AutonomyAskFirst = {
-  sendMessage: true,
-  merge: true,
-  pushDefaultBranch: true,
-  delete: true,
-  spend: true,
-  irreversible: true,
-};
 const DEFAULT_AUTONOMY_QUIET_HOURS: AutonomyQuietHours = {
   enabled: false,
   start: "22:00",
   end: "08:00",
 };
 
+const AutonomyRunCap = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const AutonomyQuietHoursModels = Schema.Array(
+  Schema.Struct({ instanceId: ProviderInstanceId, model: TrimmedNonEmptyString }),
+);
+const AutonomyDailyProviderRunCaps = Schema.Array(
+  Schema.Struct({ instanceId: ProviderInstanceId, maxRuns: AutonomyRunCap }),
+);
+const AutonomyDailyRoleRunCaps = Schema.Array(
+  Schema.Struct({ role: TeamMemberRole, maxRuns: AutonomyRunCap }),
+);
+
 export const AutonomySettings = Schema.Struct({
-  askFirst: AutonomyAskFirst.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AUTONOMY_ASK_FIRST)),
-  ),
   quietHours: AutonomyQuietHours.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_AUTONOMY_QUIET_HOURS)),
   ),
+  /** Only these provider/model pairs may start unattended runs during quiet hours. */
+  quietHoursModels: AutonomyQuietHoursModels.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  dailyProviderRunCaps: AutonomyDailyProviderRunCaps.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  dailyRoleRunCaps: AutonomyDailyRoleRunCaps.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type AutonomySettings = typeof AutonomySettings.Type;
 
@@ -1541,8 +1534,10 @@ export const ServerSettings = Schema.Struct({
   autonomy: AutonomySettings.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({
-        askFirst: DEFAULT_AUTONOMY_ASK_FIRST,
         quietHours: DEFAULT_AUTONOMY_QUIET_HOURS,
+        quietHoursModels: [],
+        dailyProviderRunCaps: [],
+        dailyRoleRunCaps: [],
       }),
     ),
   ),
@@ -2027,16 +2022,6 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   autonomy: Schema.optionalKey(
     Schema.Struct({
-      askFirst: Schema.optionalKey(
-        Schema.Struct({
-          sendMessage: Schema.optionalKey(Schema.Boolean),
-          merge: Schema.optionalKey(Schema.Boolean),
-          pushDefaultBranch: Schema.optionalKey(Schema.Boolean),
-          delete: Schema.optionalKey(Schema.Boolean),
-          spend: Schema.optionalKey(Schema.Boolean),
-          irreversible: Schema.optionalKey(Schema.Boolean),
-        }),
-      ),
       quietHours: Schema.optionalKey(
         Schema.Struct({
           enabled: Schema.optionalKey(Schema.Boolean),
@@ -2044,6 +2029,9 @@ export const ServerSettingsPatch = Schema.Struct({
           end: Schema.optionalKey(ClockTime),
         }),
       ),
+      quietHoursModels: Schema.optionalKey(AutonomyQuietHoursModels),
+      dailyProviderRunCaps: Schema.optionalKey(AutonomyDailyProviderRunCaps),
+      dailyRoleRunCaps: Schema.optionalKey(AutonomyDailyRoleRunCaps),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

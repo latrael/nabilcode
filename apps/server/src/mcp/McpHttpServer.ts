@@ -57,6 +57,7 @@ import { UsageToolkit } from "./toolkits/usage/tools.ts";
 import * as UsageHandlers from "./toolkits/usage/handlers.ts";
 import { TeamToolkit } from "./toolkits/team/tools.ts";
 import * as TeamHandlers from "./toolkits/team/handlers.ts";
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as TeamHandoffService from "../team/TeamHandoffService.ts";
 import { CabinetToolkit } from "./toolkits/cabinet/tools.ts";
 import * as CabinetHandlers from "./toolkits/cabinet/handlers.ts";
@@ -1364,4 +1365,6 @@ export const layerToolSearch = Layer.mergeAll(
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
-export const layer = layerMcpTransport(Layer.mergeAll(layerTools, layerToolSearch));
+export const layer = layerMcpTransport(Layer.mergeAll(layerTools, layerToolSearch)).pipe(
+  Layer.provide(RunAdmission.layer),
+);

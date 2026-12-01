@@ -1840,6 +1840,19 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshIntervalMs: 15_000,
       idleTtlMs: 0,
     }),
+    autonomyAudit: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:autonomy:audit",
+      tag: WS_METHODS.autonomySubscribe,
+      idleTtlMs: 0,
+    }),
+    respondAutonomyApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:autonomy:respond",
+      tag: WS_METHODS.autonomyRespond,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.id]),
+      },
+    }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",
       tag: WS_METHODS.serverListTextGeneratorModels,

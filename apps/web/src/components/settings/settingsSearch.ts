@@ -39,6 +39,7 @@ export type SettingsPath =
   | "/settings/cabinet"
   | "/settings/telegram"
   | "/settings/team"
+  | "/settings/autonomy"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -116,6 +117,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/cabinet": msg("Cabinet"),
   "/settings/telegram": msg("Telegram"),
   "/settings/team": msg("Team"),
+  "/settings/autonomy": msg("Autonomy"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -150,6 +152,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       "/settings/browser",
       "/settings/scheduled-tasks",
       "/settings/team",
+      "/settings/autonomy",
     ],
   },
   {
@@ -235,6 +238,46 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "autonomy-approvals",
+    title: "Pending approvals",
+    to: "/settings/autonomy",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: ["autonomy approve deny pending irreversible actions"],
+  },
+  {
+    id: "autonomy-audit",
+    title: "Autonomy audit log",
+    to: "/settings/autonomy",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: ["history unattended actions denied approvals"],
+  },
+  {
+    id: "autonomy-quiet-hours",
+    title: "Quiet hours",
+    to: "/settings/autonomy",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: ["schedule telegram proactive notifications silence overnight"],
+  },
+  {
+    id: "autonomy-quiet-hours-models",
+    title: "Quiet-hours models",
+    to: "/settings/autonomy",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: ["allow free local models unattended overnight"],
+  },
+  {
+    id: "autonomy-daily-caps",
+    title: "Daily run limits",
+    to: "/settings/autonomy",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: ["cap budget provider role daily unattended usage"],
+  },
   {
     id: "team-members",
     title: "Team members",
@@ -1471,6 +1514,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/cabinet": "environment-defaults",
   "/settings/telegram": "environment-defaults",
   "/settings/team": "environment-defaults",
+  "/settings/autonomy": "environment",
   "/settings/scheduled-tasks": null,
   "/settings/maintenance": null,
   "/settings/labs": null,

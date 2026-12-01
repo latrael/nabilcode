@@ -22,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -120,6 +121,8 @@ const provider = (instanceId: string, usedPercent?: number): ServerProvider => (
 const harness = (options: {
   readonly codexUsedPercent?: number;
   readonly scheduled?: boolean;
+  readonly untrusted?: boolean;
+  readonly blockCodex?: boolean;
   readonly codexDisabledInMemberProject?: boolean;
 }) => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
@@ -167,7 +170,11 @@ const harness = (options: {
         leadRunId,
         userMessageId,
         options.scheduled === true
-          ? { creationSource: "server", scheduledTaskId: ScheduledTaskId.make("nightly") }
+          ? {
+              creationSource: "server",
+              scheduledTaskId: ScheduledTaskId.make("nightly"),
+              untrusted: options.untrusted,
+            }
           : { creationSource: "web" },
         [
           {
@@ -219,6 +226,19 @@ const harness = (options: {
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
+        Layer.mock(RunAdmission.RunAdmission)({
+          check: ({ modelSelection, role }) =>
+            options.blockCodex === true && modelSelection.instanceId === "codex"
+              ? Effect.fail(
+                  new RunAdmission.RunAdmissionBlocked({
+                    reason: "provider-cap",
+                    providerInstanceId: modelSelection.instanceId,
+                    role,
+                    maxRuns: 0,
+                  }),
+                )
+              : Effect.void,
+        }),
         ServerSettings.ServerSettingsService.layerTest({
           team: { threadId: teamThreadId, members: [...members] },
           providerInstances: {
@@ -351,6 +371,7 @@ describe("TeamHandoffService.assign", () => {
         });
         assert.deepEqual(builder?.type === "delegated_task.request" && builder.team, {
           memberId: "builder",
+          role: "builder",
         });
         assert.include(research, { task: "Find how sessions expire." });
         assert.notProperty(research, "projectId");
@@ -386,6 +407,7 @@ describe("TeamHandoffService.assign", () => {
         const [request] = requests(dispatched);
         assert.deepEqual(request?.type === "delegated_task.request" && request.team, {
           memberId: "builder",
+          role: "builder",
           fallbackFrom: target("codex", "gpt-6.1-sol"),
         });
         assert.deepEqual(
@@ -505,6 +527,7 @@ describe("TeamHandoffService.assign", () => {
         const [request] = requests(dispatched);
         assert.deepEqual(request?.type === "delegated_task.request" && request.team, {
           memberId: "lead",
+          role: "lead",
           projectLead: true,
         });
         const task = request?.type === "delegated_task.request" ? request.task : "";
@@ -512,6 +535,20 @@ describe("TeamHandoffService.assign", () => {
         assert.include(task, "- builder (Builder, builder): codex gpt-6.1-sol.");
         assert.isTrue(task.endsWith("Ship the export feature."));
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("inherits untrusted input and skips a capped provider in a project lead handoff", () =>
+    Effect.gen(function* () {
+      const { dispatched, layer } = harness({ scheduled: true, untrusted: true, blockCodex: true });
+      const result = yield* TeamHandoffService.TeamHandoffService.use((service) =>
+        service.assign(scope(projectLeadThreadId), {
+          assignments: [{ member: "builder", task: "build" }],
+        }),
+      ).pipe(Effect.provide(layer));
+      assert.equal(result.tasks[0]?.providerInstanceId, "antigravity");
+      assert.equal(result.tasks[0]?.fellBackFrom?.providerInstanceId, "codex");
+      assert.include(requests(dispatched)[0], { untrusted: true, unattended: true });
     }),
   );
 

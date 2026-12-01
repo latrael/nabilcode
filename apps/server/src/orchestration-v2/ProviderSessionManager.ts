@@ -54,7 +54,6 @@ import * as CabinetAgentContext from "../cabinet/CabinetAgentContext.ts";
 import * as TeamService from "../team/TeamService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
-import { claudeShellAskRules, inTeamTree } from "../autonomy/shellAskRules.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
@@ -615,16 +614,6 @@ export const layerWithOptions = (
                         externalMcpServers: (agent: string) =>
                           cabinetAgentContext.value.mcpServers({ threadId, projectId, agent }),
                       }),
-                  shellAskRules: Option.isNone(serverSettings)
-                    ? Effect.succeed([])
-                    : serverSettings.value.getSettings.pipe(
-                        Effect.map((current) =>
-                          inTeamTree(current.team.threadId, threadId, thread)
-                            ? claudeShellAskRules(current.autonomy.askFirst)
-                            : [],
-                        ),
-                        Effect.orElseSucceed(() => []),
-                      ),
                   firstTurnPriming: (tools: boolean) =>
                     Effect.all([
                       Option.isNone(cabinetAgentContext)

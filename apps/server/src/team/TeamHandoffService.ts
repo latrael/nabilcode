@@ -4,7 +4,6 @@ import {
   OrchestrationDispatchCommandError,
   OrchestratorMcpFailure,
   type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
   ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -20,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import { runProvenance } from "../autonomy/runProvenance.ts";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import { type McpInvocationScope, requireThreadScope } from "../mcp/McpInvocationContext.ts";
@@ -89,6 +89,7 @@ const stablePart = (value: string) => encodeURIComponent(value);
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const admission = yield* RunAdmission.RunAdmission;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -283,6 +284,22 @@ const make = Effect.gen(function* () {
                     }),
                   ),
                 );
+          const blocked = new Set<(typeof member.chain)[number]>();
+          let admissionMessage: string | undefined;
+          if (unattended) {
+            for (const modelSelection of member.chain) {
+              const eligible = yield* admission
+                .check({ modelSelection, role: member.role })
+                .pipe(Effect.result);
+              if (eligible._tag === "Failure") {
+                if (eligible.failure._tag !== "RunAdmissionBlocked") {
+                  return yield* failure("orchestration_error", eligible.failure.message);
+                }
+                blocked.add(modelSelection);
+                admissionMessage ??= eligible.failure.message;
+              }
+            }
+          }
           const selected = selectTeamTarget(
             member,
             providers.map((provider) =>
@@ -291,9 +308,15 @@ const make = Effect.gen(function* () {
                 : { ...provider, enabled: false },
             ),
             now,
-            { thresholdPercent: team.reservePercent },
+            {
+              thresholdPercent: team.reservePercent,
+              eligible: (selection) => !blocked.has(selection),
+            },
           );
           if (selected.type !== "selected") {
+            if (blocked.size === member.chain.length && admissionMessage !== undefined) {
+              return yield* failure("provider_unavailable", admissionMessage);
+            }
             return yield* failure(
               "provider_unavailable",
               `${member.label} has no model with usage left${selected.nextResetAt === undefined ? "" : ` until ${selected.nextResetAt}`}.`,
@@ -354,10 +377,12 @@ const make = Effect.gen(function* () {
               interactionMode: parent.thread.interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               completionWake: "always" as const,
-              ...(untrusted ? { untrusted: true } : {}),
+              ...(untrusted ? { untrusted: true as const } : {}),
+              ...(unattended ? { unattended: true as const } : {}),
               ...(projectId === parent.thread.projectId ? {} : { projectId }),
               team: {
                 memberId: member.id,
+                role: member.role,
                 ...(assignment.asProjectLead === true ? { projectLead: true as const } : {}),
                 ...(selected.fellBackFrom === undefined
                   ? {}
