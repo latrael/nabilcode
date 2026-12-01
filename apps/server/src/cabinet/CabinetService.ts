@@ -35,8 +35,10 @@ import {
   type CabinetSuggestInput,
   type CabinetTestConnectionInput,
   type CabinetUpdateItemInput,
+  type NodeId,
   type ServerSettings as ServerSettingsValue,
   type SettingsSecretValue,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
@@ -73,6 +75,17 @@ const decodeEventData = Schema.decodeUnknownOption(Schema.fromJsonString(Cabinet
 const decodeItem = Schema.decodeUnknownOption(CabinetItem);
 const decodeProposal = Schema.decodeUnknownOption(CabinetProposal);
 const ProposalEnvelope = Schema.Struct({ proposal: CabinetProposal });
+const RememberResponse = Schema.Struct({
+  result: Schema.Struct({
+    isError: Schema.optionalKey(Schema.Literal(false)),
+    content: Schema.NonEmptyArray(
+      Schema.Struct({
+        type: Schema.Literal("text"),
+        text: Schema.fromJsonString(Schema.Struct({ outcome: Schema.Literal("proposed") })),
+      }),
+    ),
+  }),
+});
 const AuthStatusBody = Schema.Struct({
   via: Schema.optionalKey(Schema.String),
   author: Schema.optionalKey(Schema.String),
@@ -148,6 +161,12 @@ export class CabinetService extends Context.Service<
     readonly capture: (
       input: CabinetCaptureInput,
     ) => Effect.Effect<CabinetCaptureResult, CabinetError>;
+    readonly proposeTeamTask: (input: {
+      readonly taskId: NodeId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly text: string;
+    }) => Effect.Effect<void, CabinetError>;
     /** Memory proposals agents made through Cabinet's `remember`, awaiting the owner's review. */
     readonly listProposals: (
       input: CabinetListProposalsInput,
@@ -261,19 +280,26 @@ const make = Effect.gen(function* () {
   });
 
   // The calling operation owns the span.
-  const send = Effect.fnUntraced(function* (input: {
-    readonly method: "GET" | "POST" | "PUT";
-    readonly path: string;
-    readonly query?: object;
-    readonly body?: object;
-  }): Effect.fn.Return<HttpClientResponse.HttpClientResponse, CabinetError> {
-    const connection = yield* activeConnection();
+  const send = Effect.fnUntraced(function* (
+    input: {
+      readonly method: "GET" | "POST" | "PUT";
+      readonly path: string;
+      readonly query?: object;
+      readonly body?: object;
+      readonly headers?: Readonly<Record<string, string>>;
+    },
+    connectionOverride?: Connection,
+  ): Effect.fn.Return<HttpClientResponse.HttpClientResponse, CabinetError> {
+    const connection = connectionOverride ?? (yield* activeConnection());
     const base = withQuery(
       HttpClientRequest.make(input.method)(`${connection.baseUrl}${input.path}`),
       input.query,
     );
     const request = authorized(
-      input.body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, input.body),
+      HttpClientRequest.setHeaders(
+        input.body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, input.body),
+        input.headers ?? {},
+      ),
       connection,
     );
     const response = yield* execute(request);
@@ -283,8 +309,12 @@ const make = Effect.gen(function* () {
 
   const requestJson = Effect.fnUntraced(function* <
     S extends Schema.Constraint & { readonly DecodingServices: never },
-  >(schema: S, input: Parameters<typeof send>[0]): Effect.fn.Return<S["Type"], CabinetError> {
-    const response = yield* send(input);
+  >(
+    schema: S,
+    input: Parameters<typeof send>[0],
+    connection?: Connection,
+  ): Effect.fn.Return<S["Type"], CabinetError> {
+    const response = yield* send(input, connection);
     return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
       Effect.mapError(
         (cause) =>
@@ -443,6 +473,59 @@ const make = Effect.gen(function* () {
   });
 
   const proposalPath = (id: string) => `/api/memory/proposals/${encodeURIComponent(id)}`;
+
+  const proposeTeamTask: CabinetService["Service"]["proposeTeamTask"] = Effect.fn(
+    "CabinetService.proposeTeamTask",
+  )(function* (input) {
+    const { cabinet } = yield* readSettings;
+    if (!cabinet.enabled || input.text.trim().length < 3) return;
+    const connection = yield* toConnection(
+      cabinet.baseUrl,
+      cabinet.agentToken === "" ? cabinet.token : cabinet.agentToken,
+    );
+    if (connection.token === "") return yield* new CabinetUnauthorizedError({});
+    const source = `urn:t3code:team-task:${encodeURIComponent(input.taskId)}`;
+    const limit = 200;
+    // Cabinet's remember call has no idempotency key. Its reviewed proposals keep the source.
+    for (let offset = 0; ; offset += limit) {
+      const page = yield* requestJson(
+        CabinetListProposalsResult,
+        {
+          method: "GET",
+          path: "/api/memory/proposals",
+          query: { thread: input.threadId, status: "all", limit, offset },
+        },
+        connection,
+      );
+      if (page.proposals.some((proposal) => proposal.sources.some(({ url }) => url === source)))
+        return;
+      if (offset + limit >= page.total) break;
+    }
+
+    yield* requestJson(
+      RememberResponse,
+      {
+        method: "POST",
+        path: "/mcp",
+        headers: { accept: "application/json, text/event-stream" },
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "remember",
+            arguments: {
+              title: input.title,
+              fact: input.text,
+              thread_id: input.threadId,
+              sources: [{ url: source }],
+            },
+          },
+        },
+      },
+      connection,
+    );
+  });
 
   const listProposals = Effect.fn("CabinetService.listProposals")(function* (
     input: CabinetListProposalsInput,
@@ -620,6 +703,7 @@ const make = Effect.gen(function* () {
     updateItem,
     addToProject,
     capture,
+    proposeTeamTask,
     listProposals,
     proposalCounts: proposalCounts(),
     getProposal,

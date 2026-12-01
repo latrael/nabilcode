@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  MessageId,
   NodeId,
   ProjectId,
   ThreadId,
@@ -56,6 +57,7 @@ const run = <A>(
   shells: Record<string, ReturnType<typeof shell>>,
   body: Effect.Effect<A, TeamLedgerError, TeamLedger.TeamLedger>,
   threadId: string = TEAM,
+  decision?: string,
 ) =>
   body.pipe(
     Effect.provide(
@@ -63,6 +65,18 @@ const run = <A>(
         Layer.provide(
           Layer.mock(ProjectionStoreV2.ProjectionStoreV2)({
             getThreadShell: (id) => Effect.succeed((shells[id] ?? null) as never),
+            getRecentNotes: () =>
+              Effect.succeed(
+                decision === undefined
+                  ? []
+                  : [
+                      {
+                        id: MessageId.make("message:team-decision:1"),
+                        createdAt: at(1),
+                        text: decision,
+                      } as never,
+                    ],
+              ),
             getThreadRecords: (id) => Effect.succeed({ subagents: subagents[id] ?? [] } as never),
           }),
         ),
@@ -151,7 +165,13 @@ it.effect("is empty until a Team thread exists", () =>
       TeamLedger.TeamLedger.use((ledger) => ledger.ledger),
       "",
     );
-    assert.deepEqual(result, { teamThreadId: null, needsYou: [], inFlight: [], recentlyDone: [] });
+    assert.deepEqual(result, {
+      teamThreadId: null,
+      needsYou: [],
+      inFlight: [],
+      recentlyDone: [],
+      recentDecisions: [],
+    });
   }),
 );
 
@@ -165,9 +185,11 @@ it.effect("adds a turn note in the Team thread only", () =>
         const ledger = yield* TeamLedger.TeamLedger;
         return [yield* ledger.turnNote(TEAM), yield* ledger.turnNote(ThreadId.make("other"))];
       }),
+      TEAM,
+      "Keep the older API.",
     );
     assert.deepEqual(notes, [
-      "Team ledger (T3 Code): 1 in flight.\n- builder: Task running (opus, 30m)",
+      "Team ledger (T3 Code): 1 in flight, 1 recent decision.\n- Decision: Keep the older API.\n- builder: Task running (opus, 30m)",
       undefined,
     ]);
   }),
@@ -190,6 +212,7 @@ const empty: TeamLedgerSnapshot = {
   needsYou: [],
   inFlight: [],
   recentlyDone: [],
+  recentDecisions: [],
 };
 
 it("leaves the note out of an empty ledger and caps a long one", () => {
@@ -204,7 +227,7 @@ it("leaves the note out of an empty ledger and caps a long one", () => {
   assert.notInclude(note, "task 5");
 });
 
-it("formats the Telegram status in three groups", () => {
+it("includes the team groups and recent decisions in Telegram status", () => {
   assert.equal(
     TeamLedger.formatLedgerStatus(empty, NOW),
     "Team\nNothing in flight, nothing waiting on you.",
@@ -217,6 +240,13 @@ it("formats the Telegram status in three groups", () => {
           { threadId: LEAD, title: "Ship it?", kind: "command", since: "2026-09-03T11:00:00.000Z" },
         ],
         inFlight: [{ ...entry(1), title: "Fix login" }],
+        recentDecisions: [
+          {
+            messageId: MessageId.make("message:team-decision:1"),
+            recordedAt: DateTime.formatIso(at(1)),
+            text: "Keep the older API.",
+          },
+        ],
         recentlyDone: [
           {
             taskId: NodeId.make("done"),
@@ -241,6 +271,8 @@ it("formats the Telegram status in three groups", () => {
       "- Builder: Fix login (1h 30m)",
       "Done today (1)",
       "- Builder: Write docs (failed)",
+      "Recent decisions (1)",
+      "- Keep the older API.",
     ].join("\n"),
   );
 });

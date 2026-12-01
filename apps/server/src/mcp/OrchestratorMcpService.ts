@@ -187,7 +187,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly cancelTask: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpTaskCancelInput,
+    input: OrchestratorMcpTaskCancelInput & { readonly taskParentThreadId?: ThreadId },
   ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
   readonly createThreads: (
     scope: McpInvocationScope,
@@ -225,6 +225,11 @@ export interface OrchestratorMcpServiceShape {
   readonly sendToThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
+    delegatedFollowUp?: {
+      readonly parentThreadId: ThreadId;
+      readonly unattended: boolean;
+      readonly untrusted: boolean;
+    },
   ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
   readonly waitForThread: (
     scope: McpInvocationScope,
@@ -2782,11 +2787,18 @@ const make = Effect.gen(function* () {
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
-      const current = yield* readTask(scope, input.taskId);
+      const parentThreadId = input.taskParentThreadId ?? scope.thread.threadId;
+      if (parentThreadId !== scope.thread.threadId) {
+        const { parent, limits, target } = yield* loadScopedThread(scope, parentThreadId, ["runs"]);
+        yield* assertLiveCallerForOtherThread(scope, parent, target);
+        yield* assertTargetWithinLimits(limits, target.thread);
+      }
+      const taskScope = { ...scope, thread: { ...scope.thread, threadId: parentThreadId } };
+      const current = yield* readTask(taskScope, input.taskId);
       const childThreadId = current.childThreadId;
       if (childThreadId === null) {
         // The task runs in a linked environment: its thread there is stopped through the link.
-        const subagents = yield* loadTasks(scope.thread.threadId, [input.taskId]);
+        const subagents = yield* loadTasks(parentThreadId, [input.taskId]);
         const remoteTask = subagents.find(
           (task) =>
             task.id === input.taskId &&
@@ -2796,13 +2808,13 @@ const make = Effect.gen(function* () {
         if (remoteTask === undefined) {
           return yield* failure(
             "task_not_found",
-            `Delegated task ${input.taskId} does not belong to thread ${scope.thread.threadId}.`,
+            `Delegated task ${input.taskId} does not belong to thread ${parentThreadId}.`,
           );
         }
-        return yield* remoteDelegation.cancel(scope, remoteTask, input);
+        return yield* remoteDelegation.cancel(taskScope, remoteTask, input);
       }
       const key = yield* requestKey(input.clientRequestId);
-      const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
+      const parentProjection = yield* loadThreadRecords(parentThreadId, []);
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
@@ -2827,7 +2839,7 @@ const make = Effect.gen(function* () {
         }
       });
       yield* assertStoppable(childThreadId);
-      const parentTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
+      const parentTask = (yield* loadTasks(parentThreadId, [input.taskId])).find(
         (task) => task.id === input.taskId && task.origin === "app_owned",
       );
       const disposeCompletionDelivery =
@@ -2841,7 +2853,7 @@ const make = Effect.gen(function* () {
                   requestKey: key,
                   operation: "cancel-task-completion-delivery",
                 }),
-                parentThreadId: scope.thread.threadId,
+                parentThreadId,
                 taskId: input.taskId,
               })
               .pipe(
@@ -2865,7 +2877,7 @@ const make = Effect.gen(function* () {
         };
         yield* threadManagement
           .cancelDelegatedTask({
-            parentThreadId: scope.thread.threadId,
+            parentThreadId,
             taskId: input.taskId,
             command,
             stopDescendants: (remoteDispatch) =>
@@ -2945,12 +2957,12 @@ const make = Effect.gen(function* () {
             requestKey: key,
             operation: "cancel-task-orphan",
           }),
-          threadId: scope.thread.threadId,
+          threadId: parentThreadId,
           runId: parentTask.runId,
           subagentId: parentTask.id,
         });
         const { subagents } = yield* threadManagement.getThreadRecords(
-          scope.thread.threadId,
+          parentThreadId,
           ["subagents"],
           { subagentIds: [input.taskId] },
         );
@@ -3391,73 +3403,79 @@ const make = Effect.gen(function* () {
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
       } satisfies OrchestratorMcpThreadReadResult;
     }),
-    sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
-      yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* assertTargetWithinLimits(limits, target.thread);
+    sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(
+      function* (scope, input, delegatedFollowUp) {
+        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+        yield* assertLiveCallerForOtherThread(scope, parent, target);
+        yield* assertTargetWithinLimits(limits, target.thread);
+        const senderThreadId = delegatedFollowUp?.parentThreadId ?? parent?.thread.id;
 
-      const mode = input.mode ?? "auto";
-      const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
-      const senderRun = parent && ThreadManagementService.latestActiveRun(parent);
-      const provenance =
-        parent === undefined || senderRun === undefined
-          ? { untrusted: true, unattended: true }
-          : yield* runProvenance(parent.thread.id, senderRun).pipe(
-              Effect.provideService(
-                ThreadManagementService.ThreadManagementService,
-                threadManagement,
-              ),
-              Effect.mapError(threadManagementFailure),
-            );
-      const result = yield* threadManagement
-        .sendToThread({
-          ...(provenance.untrusted ? { untrusted: true as const } : {}),
-          ...(provenance.unattended ? { unattended: true as const } : {}),
-          projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
-          threadId: input.threadId,
-          ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
-          // A linked environment's agent has no thread here; the link names it.
-          ...(parent === undefined && scope.client?.senderThread !== undefined
-            ? { linkedSender: scope.client.senderThread }
-            : {}),
-          messageId,
-          text: input.message,
-          attachments: [],
-          mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
-          createdBy: "agent",
-          creationSource: "mcp",
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+        const mode = input.mode ?? "auto";
+        const key = yield* requestKey(input.clientRequestId);
+        const messageId = stableOperationMessageId({
+          scope,
+          requestKey: key,
+          operation: "thread-send",
+        });
+        const senderRun = parent && ThreadManagementService.latestActiveRun(parent);
+        const provenance =
+          delegatedFollowUp ??
+          (parent === undefined || senderRun === undefined
+            ? { untrusted: true, unattended: true }
+            : yield* runProvenance(parent.thread.id, senderRun).pipe(
+                Effect.provideService(
+                  ThreadManagementService.ThreadManagementService,
+                  threadManagement,
                 ),
-          ),
-        );
-      return {
-        threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
-        messageId,
-        runId: result.run.id,
-        ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
-        delivery: result.delivery,
-      } satisfies OrchestratorMcpThreadSendResult;
-    }),
+                Effect.mapError(threadManagementFailure),
+              ));
+        const result = yield* threadManagement
+          .sendToThread({
+            ...(provenance.untrusted ? { untrusted: true as const } : {}),
+            ...(provenance.unattended ? { unattended: true as const } : {}),
+            projectId: target.thread.projectId,
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "thread-send",
+            }),
+            threadId: input.threadId,
+            ...(senderThreadId === undefined ? {} : { senderThreadId }),
+            // A linked environment's agent has no thread here; the link names it.
+            ...(parent === undefined && scope.client?.senderThread !== undefined
+              ? { linkedSender: scope.client.senderThread }
+              : {}),
+            messageId,
+            text: input.message,
+            attachments: [],
+            mode,
+            ...(input.freshContext ? { freshContext: true } : {}),
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              isThreadManagementError(error)
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
+            ),
+          );
+        return {
+          threadId: input.threadId,
+          link: threadLinkFor(scope, input.threadId, target.thread.title),
+          messageId,
+          runId: result.run.id,
+          ...(result.run.delegatedTaskId === undefined
+            ? {}
+            : { taskId: result.run.delegatedTaskId }),
+          status: result.run.status,
+          delivery: result.delivery,
+        } satisfies OrchestratorMcpThreadSendResult;
+      },
+    ),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       const result = yield* threadManagement

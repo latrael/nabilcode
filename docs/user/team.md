@@ -75,7 +75,15 @@ The team keeps no separate task list: it reads the Team thread's tasks, and anyt
 
 - **Lead:** each turn in the Team thread starts with a short summary of the ledger, left out when it is empty. `t3_team_ledger` returns the full lists.
 - **Dashboard:** a Team section lists what needs you and what is in flight, each linking to its thread. It appears when there is something to show.
-- **Telegram:** while your Telegram thread is the Team thread, `/status` answers with the three groups instead of the thread's status.
+- **Telegram:** while your Telegram thread is the Team thread, `/status` answers with the ledger instead of the thread’s status.
+
+### Change a task or record a decision
+
+Ask the Lead to cancel a task, reopen it with a follow-up, or reassign its brief to another member. A reopened task runs in the same child thread. A reassignment checks the new member's availability, stops the old task, and starts a new one in the same project. The ledger shows the new work in flight and keeps the prior outcome in its recent history.
+
+The Lead can use `t3_team_task` for these actions. Project leads can manage the tasks they assigned in their own project. Both can record a short decision as a note in the Team thread. The ledger shows recent decisions from the last 24 hours, including in the Lead's summary and Telegram's `/status`.
+
+When Cabinet is enabled and has a token that works with its MCP endpoint, a completed team task with a result can create one memory proposal containing the task title and a short result excerpt. Review it in Cabinet's proposals before it becomes memory.
 
 ## Autonomy
 

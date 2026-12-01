@@ -597,6 +597,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(CabinetService.layer),
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(UsageAwareness.layerTurnNote),
   Layer.provide(
@@ -757,7 +758,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(
       TeamService.layer.pipe(Layer.provideMerge(UsageAwareness.layer)),
-      TeamLedger.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      TeamLedger.layer.pipe(Layer.provideMerge(ProjectionStoreV2.layer)),
     ),
   ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),

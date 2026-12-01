@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import {
+  NodeId,
   SecretProviderId,
+  ThreadId,
   type CabinetEvent,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
@@ -323,6 +325,82 @@ const proposal = (id: string, over: Record<string, unknown> = {}) => ({
   original_text: null,
   extraFromCabinet: true,
   ...over,
+});
+
+it.effect(
+  "offers the task result for review once, even if it was already reviewed on retry",
+  () => {
+    const task = {
+      taskId: NodeId.make("task:login"),
+      threadId: ThreadId.make("thread:worker"),
+      title: "Fix login",
+      text: "The session cookie now survives renewal.",
+    };
+    const source = "urn:t3code:team-task:task%3Alogin";
+    const cabinet = fakeCabinet(({ method }, count) =>
+      method === "POST"
+        ? json({ result: { content: [{ type: "text", text: '{"outcome":"proposed"}' }] } })
+        : count === 1
+          ? json({ proposals: [], total: 0 })
+          : json({
+              proposals: [proposal("task", { status: "approved", sources: [{ url: source }] })],
+              total: 1,
+            }),
+    );
+    return Effect.gen(function* () {
+      const service = yield* CabinetService.CabinetService;
+      yield* service.proposeTeamTask(task);
+      yield* service.proposeTeamTask(task);
+      assert.deepEqual(
+        cabinet.calls.map((call) => call.method),
+        ["GET", "POST", "GET"],
+      );
+      assert.deepInclude(cabinet.calls[0], {
+        query: { thread: task.threadId, status: "all", limit: "200", offset: "0" },
+      });
+      assert.deepInclude(cabinet.calls[1], {
+        url: `${BASE}/mcp`,
+        authorization: "Bearer agent-token",
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "remember",
+            arguments: {
+              title: task.title,
+              fact: task.text,
+              thread_id: task.threadId,
+              sources: [{ url: source }],
+            },
+          },
+        },
+      });
+    }).pipe(
+      Effect.provide(
+        layerFor(cabinet.client, {
+          enabled: true,
+          baseUrl: BASE,
+          token: "review-token",
+          agentToken: "agent-token",
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("silently skips proposals while Cabinet is disabled", () => {
+  const cabinet = fakeCabinet(() => json({}));
+  return Effect.gen(function* () {
+    const service = yield* CabinetService.CabinetService;
+    yield* service.proposeTeamTask({
+      taskId: NodeId.make("task:login"),
+      threadId: ThreadId.make("thread:worker"),
+      title: "Fix login",
+      text: "The session cookie now survives renewal.",
+    });
+    assert.isEmpty(cabinet.calls);
+  }).pipe(Effect.provide(layerFor(cabinet.client, { enabled: false })));
 });
 
 it.effect("reads proposals, their counts and one by id, with the harness token", () => {

@@ -29,4 +29,11 @@ export const layer = McpToolAccess.toLayer(TeamToolkit, {
       return yield* handoffs.assign(scope, input);
     }),
   ),
+  t3_team_task: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const handoffs = yield* TeamHandoffService.TeamHandoffService;
+      return yield* handoffs.updateTask(scope, input);
+    }),
+  ),
 });

@@ -6,10 +6,12 @@ import {
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStoreV2 from "../../../orchestration-v2/ProjectionStore.ts";
 import * as TeamHandoffService from "../../../team/TeamHandoffService.ts";
 import * as TeamLedger from "../../../team/TeamLedger.ts";
 import * as TeamService from "../../../team/TeamService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 
 const TeamRosterTool = Tool.make("t3_team_roster", {
   failure: OrchestratorMcpFailure,
@@ -44,12 +46,35 @@ const TeamLedgerTool = Tool.make("t3_team_ledger", {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [McpInvocationContext.McpInvocationContext, TeamLedger.TeamLedger],
-  description:
-    "What the team is doing: needsYou (waiting on the user), inFlight (running or queued tasks), recentlyDone (last 24h, with outcome and result preview).",
+  description: "Read team approvals, active tasks, recent results and decisions.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: TeamLedgerSnapshot,
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-export const TeamToolkit = Toolkit.make(TeamRosterTool, TeamAssignTool, TeamLedgerTool);
+const TeamTaskTool = Tool.make("t3_team_task", {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamHandoffService.TeamHandoffService,
+    OrchestratorMcpService.OrchestratorMcpService,
+    ProjectionStoreV2.ProjectionStoreV2,
+  ],
+  description:
+    "Team leads only. Use taskId to cancel, reopen (optional follow-up text), or reassign (member handle). Use decision with text to note it in Team. Reuse clientRequestId on retry.",
+  parameters: TeamHandoffService.TeamTaskInput,
+  success: TeamHandoffService.TeamTaskResult,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const TeamToolkit = Toolkit.make(
+  TeamRosterTool,
+  TeamAssignTool,
+  TeamLedgerTool,
+  TeamTaskTool,
+);

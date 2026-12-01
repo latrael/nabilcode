@@ -226,6 +226,7 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
           ],
           inFlight: [],
           recentlyDone: [],
+          recentDecisions: [],
         } as never),
       }),
     ),

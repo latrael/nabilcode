@@ -24,6 +24,7 @@ const TITLE_LENGTH = 60;
 const NOTE_LENGTH = 600;
 const NOTE_IN_FLIGHT_ITEMS = 5;
 const STATUS_ITEMS = 8;
+export const TEAM_DECISION_MESSAGE_PREFIX = "message:team-decision:";
 
 const oneLine = (text: string, limit: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -31,13 +32,19 @@ const oneLine = (text: string, limit: number) => {
 };
 
 const isEmpty = (ledger: TeamLedgerSnapshot) =>
-  ledger.needsYou.length === 0 && ledger.inFlight.length === 0 && ledger.recentlyDone.length === 0;
+  ledger.needsYou.length === 0 &&
+  ledger.inFlight.length === 0 &&
+  ledger.recentlyDone.length === 0 &&
+  ledger.recentDecisions.length === 0;
 
 const counts = (ledger: TeamLedgerSnapshot) =>
   [
     ledger.needsYou.length > 0 ? `${ledger.needsYou.length} need you` : null,
     ledger.inFlight.length > 0 ? `${ledger.inFlight.length} in flight` : null,
     ledger.recentlyDone.length > 0 ? `${ledger.recentlyDone.length} done today` : null,
+    ledger.recentDecisions.length > 0
+      ? `${ledger.recentDecisions.length} recent decision${ledger.recentDecisions.length === 1 ? "" : "s"}`
+      : null,
   ].filter((part) => part !== null);
 
 const age = (startedAt: string | null, now: number) => {
@@ -55,6 +62,9 @@ export function formatLedgerNote(ledger: TeamLedgerSnapshot, now: number): strin
   const more = ledger.inFlight.length - items.length;
   const lines = [
     `Team ledger (T3 Code): ${counts(ledger).join(", ")}.`,
+    ...ledger.recentDecisions
+      .slice(0, 2)
+      .map((decision) => `- Decision: ${oneLine(decision.text, 100)}`),
     ...items,
     ...(more > 0 ? [`- ${more} more in flight`] : []),
   ];
@@ -98,6 +108,11 @@ export function formatLedgerStatus(ledger: TeamLedgerSnapshot, now: number): str
           `- ${task.memberLabel}: ${oneLine(task.title, TITLE_LENGTH)} (${OUTCOME_WORD[task.outcome]})`,
       ),
     ),
+    ...section(
+      "Recent decisions",
+      ledger.recentDecisions.length,
+      ledger.recentDecisions.map((decision) => `- ${oneLine(decision.text, PREVIEW_LENGTH)}`),
+    ),
   ].join("\n");
 }
 
@@ -118,7 +133,13 @@ const make = Effect.gen(function* () {
   const ledger = Effect.gen(function* () {
     const { team } = yield* settings.getSettings;
     if (team.threadId === "") {
-      return { teamThreadId: null, needsYou: [], inFlight: [], recentlyDone: [] };
+      return {
+        teamThreadId: null,
+        needsYou: [],
+        inFlight: [],
+        recentlyDone: [],
+        recentDecisions: [],
+      };
     }
     const teamThreadId = ThreadId.make(team.threadId);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -159,14 +180,20 @@ const make = Effect.gen(function* () {
             memberLabel: labels.get(subagent.team.memberId) ?? subagent.team.memberId,
             projectId: subagent.projectId ?? shell.projectId,
           };
-          if (subagent.status === "pending" || subagent.status === "running") {
+          if (
+            subagent.status === "pending" ||
+            subagent.status === "idle" ||
+            subagent.status === "running" ||
+            subagent.status === "waiting"
+          ) {
             inFlight.push({
               ...common,
               model:
                 subagent.executedModel ?? subagent.modelSelection?.model ?? subagent.model ?? null,
               startedAt:
                 subagent.startedAt === null ? null : DateTime.formatIso(subagent.startedAt),
-              status: subagent.status === "pending" ? "queued" : "running",
+              status:
+                subagent.status === "pending" || subagent.status === "idle" ? "queued" : "running",
             });
             continue;
           }
@@ -204,6 +231,15 @@ const make = Effect.gen(function* () {
       recentlyDone: recentlyDone.toSorted((left, right) =>
         right.finishedAt.localeCompare(left.finishedAt),
       ),
+      recentDecisions: (yield* store.getRecentNotes(teamThreadId, {
+        messageIdPrefix: TEAM_DECISION_MESSAGE_PREFIX,
+        since: DateTime.makeUnsafe(now - DONE_WINDOW_MS),
+        limit: STATUS_ITEMS,
+      })).map((message) => ({
+        messageId: message.id,
+        text: message.text,
+        recordedAt: DateTime.formatIso(message.createdAt),
+      })),
     };
   }).pipe(
     Effect.mapError((cause) => new TeamLedgerError({ cause })),

@@ -1265,6 +1265,52 @@ it.effect("a compacted thread reads every run, and run records only for its rece
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reads only the newest matching notes for a thread", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("recent-notes");
+    const now = yield* DateTime.now;
+    const since = DateTime.makeUnsafe(DateTime.toEpochMillis(now) - 1_000);
+    for (const [id, createdAt] of [
+      ["message:team-decision:old", DateTime.makeUnsafe(DateTime.toEpochMillis(since) - 1)],
+      ["message:team-decision:first", since],
+      ["message:team-decision:latest", now],
+      ["message:regular-note", now],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`recent-notes:${id}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: createdAt,
+        payload: {
+          id: MessageId.make(id),
+          threadId,
+          runId: null,
+          nodeId: null,
+          createdBy: "agent",
+          creationSource: "mcp",
+          role: "user",
+          text: id,
+          attachments: [],
+          streaming: false,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      });
+    }
+    const input = { messageIdPrefix: "message:team-decision:", since };
+    const notes = yield* store.getRecentNotes(threadId, { ...input, limit: 8 });
+    assert.deepEqual(
+      notes.map((note) => note.id),
+      ["message:team-decision:latest", "message:team-decision:first"],
+    );
+    assert.deepEqual(
+      yield* store.getRecentNotes(threadId, { ...input, limit: 1 }),
+      notes.slice(0, 1),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("record reads filter notification sources without dropping matching message bodies", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
