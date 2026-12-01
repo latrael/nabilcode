@@ -1,6 +1,8 @@
 import {
+  EnvironmentId,
   ProviderInstanceId,
   type ServerSettingsError,
+  type TeamMember,
   TeamMemberRole,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,6 +14,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageAwareness from "../usage/UsageAwareness.ts";
@@ -31,12 +35,17 @@ export const TeamRosterMember = Schema.Struct({
       model: Schema.String,
       /** Set when an earlier chain entry was skipped. */
       fellBackFrom: Schema.optionalKey(
-        Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String }),
+        Schema.Struct({
+          instanceId: ProviderInstanceId,
+          model: Schema.String,
+          environmentId: Schema.optionalKey(EnvironmentId),
+        }),
       ),
     }),
   ),
   /** When every target is out, the earliest known reset. */
   nextResetAt: Schema.optionalKey(Schema.String),
+  linkedEnvironment: Schema.optionalKey(Schema.String),
   /** Usage windows of the target's account that limit its model; empty means unknown. */
   windows: UsageAwareness.ProviderInstanceUsage.fields.windows,
 });
@@ -51,9 +60,11 @@ export type TeamRoster = typeof TeamRoster.Type;
 const rosterLines = (roster: TeamRoster) =>
   roster.members.map((member) => {
     const target =
-      member.target === undefined
-        ? `no model left${member.nextResetAt === undefined ? "" : ` until ${member.nextResetAt}`}`
-        : `${member.target.instanceId} ${member.target.model}${member.target.fellBackFrom === undefined ? "" : ` (fallback)`}`;
+      member.linkedEnvironment !== undefined
+        ? `Team handoffs to ${member.linkedEnvironment} are not yet supported`
+        : member.target === undefined
+          ? `no model left${member.nextResetAt === undefined ? "" : ` until ${member.nextResetAt}`}`
+          : `${member.target.instanceId} ${member.target.model}${member.target.fellBackFrom === undefined ? "" : ` (fallback)`}`;
     const usage = member.windows
       .map((window) => `${window.label} ${window.usedPercent}%`)
       .join(", ");
@@ -76,11 +87,17 @@ export const buildProjectLeadBrief = (roster: TeamRoster, projectTitle: string) 
     ...rosterLines(roster),
   ].join("\n");
 
+interface TeamLocations {
+  readonly environmentId: EnvironmentId;
+  readonly reachableEnvironments: ReadonlyMap<EnvironmentId, string>;
+}
+
 export class TeamService extends Context.Service<
   TeamService,
   {
     /** Every member with the target it would get now at the reserve threshold. */
     readonly roster: Effect.Effect<TeamRoster, ServerSettingsError>;
+    readonly locations: (members: ReadonlyArray<TeamMember>) => Effect.Effect<TeamLocations>;
     /** The Lead's first-turn priming when `threadId` is the Team thread. */
     readonly priming: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
@@ -90,24 +107,60 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const usage = yield* UsageAwareness.UsageAwareness;
+  const links = yield* PeerLinks.PeerLinks;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+
+  const locations = Effect.fn("TeamService.locations")(function* (
+    members: ReadonlyArray<TeamMember>,
+  ) {
+    const environmentId = yield* environment.getEnvironmentId;
+    const named = new Set(
+      members.flatMap((member) =>
+        member.chain.flatMap((target) =>
+          target.environmentId === undefined || target.environmentId === environmentId
+            ? []
+            : [target.environmentId],
+        ),
+      ),
+    );
+    const reachableEnvironments = new Map<EnvironmentId, string>();
+    if (named.size > 0 && (yield* links.enabled)) {
+      const available = yield* links.list.pipe(Effect.orElseSucceed(() => []));
+      for (const link of available) {
+        if (
+          link.status === "reachable" &&
+          link.access !== "read-only" &&
+          named.has(link.environmentId)
+        ) {
+          reachableEnvironments.set(link.environmentId, link.label);
+        }
+      }
+    }
+    return { environmentId, reachableEnvironments };
+  });
 
   const roster = Effect.gen(function* () {
     const { team } = yield* settings.getSettings;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const providers = yield* registry.getProviders;
     const instances = yield* usage.instances;
+    const locationOptions = yield* locations(team.members);
     const members = team.members.map((member): TeamRosterMember => {
       const selected = selectTeamTarget(member, providers, now, {
         thresholdPercent: team.reservePercent,
+        ...locationOptions,
       });
       // With no target the first choice's windows show why.
       const shown = selected.type === "selected" ? selected.selection : member.chain[0];
+      const instance = instances.find((entry) => entry.instanceId === shown.instanceId);
       const windows =
-        instances
-          .find((instance) => instance.instanceId === shown.instanceId)
-          ?.windows.filter(
-            (window) => window.models === undefined || window.models.includes(shown.model),
-          ) ?? [];
+        (shown.environmentId !== undefined &&
+          shown.environmentId !== locationOptions.environmentId) ||
+        instance?.unlimitedModels?.includes(shown.model)
+          ? []
+          : (instance?.windows.filter(
+              (window) => window.models === undefined || window.models.includes(shown.model),
+            ) ?? []);
       const summary = member.instructions.trim();
       return {
         id: member.id,
@@ -129,13 +182,18 @@ const make = Effect.gen(function* () {
                       fellBackFrom: {
                         instanceId: selected.fellBackFrom.instanceId,
                         model: selected.fellBackFrom.model,
+                        ...(selected.fellBackFrom.environmentId === undefined
+                          ? {}
+                          : { environmentId: selected.fellBackFrom.environmentId }),
                       },
                     }),
               },
             }
-          : selected.nextResetAt === undefined
-            ? {}
-            : { nextResetAt: selected.nextResetAt }),
+          : selected.type === "linked"
+            ? { linkedEnvironment: selected.label }
+            : selected.nextResetAt === undefined
+              ? {}
+              : { nextResetAt: selected.nextResetAt }),
         windows,
       };
     });
@@ -149,7 +207,7 @@ const make = Effect.gen(function* () {
     return Option.isNone(team) ? undefined : buildLeadPriming(team.value);
   });
 
-  return TeamService.of({ roster, priming });
+  return TeamService.of({ roster, locations, priming });
 });
 
 export const layer = Layer.effect(TeamService, make);

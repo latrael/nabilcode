@@ -1,10 +1,10 @@
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
-  type ModelSelection,
   type ProviderInstanceId,
   type TeamMember,
   type TeamMemberRole,
+  type TeamTarget,
   ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -27,6 +27,7 @@ import {
 } from "../../providerInstances";
 import { useThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
+import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScope } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -93,7 +94,9 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
   const { team } = settings;
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const catalog = useEnvironmentProviders();
+  const providers = catalog.get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const linkedEnvironments = useLinkedEnvironments(environmentId);
   const [missing, setMissing] = useState<ReadonlyArray<string>>([]);
   const navigate = useNavigate();
   const canCreateThread = useAtomValue(
@@ -127,7 +130,13 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
   const labels = new Map(team.members.map((member) => [member.id, member.label]));
 
   const addSuggested = () => {
-    const suggested = buildSuggestedTeam(providers);
+    const suggested = buildSuggestedTeam(
+      providers,
+      [...linkedEnvironments.keys()].map((id) => ({
+        environmentId: id,
+        providers: catalog.get(id) ?? EMPTY_SERVER_PROVIDERS,
+      })),
+    );
     setMissing(suggested.missing);
     if (suggested.members.length > 0) saveMembers(suggested.members);
   };
@@ -233,7 +242,7 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
           description={
             missing.length > 0
               ? `Added without: ${missing.join(", ")}. Connect those providers and add them by hand.`
-              : "Lead on Claude Opus, Builder on Codex then Gemini 4 Neon, Research and Runner on Gemini. Uses the providers connected here."
+              : "Lead on Claude Opus, Builder on Codex then Gemini 4 Neon, Research on Gemini, and Runner on local OpenCode models with Gemini as a fallback."
           }
           control={
             <Button
@@ -255,6 +264,21 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
             </Alert>
           </div>
         ) : null}
+        {team.members.some((member) =>
+          member.chain.some(
+            (target) =>
+              target.environmentId !== undefined && target.environmentId !== environmentId,
+          ),
+        ) ? (
+          <div className="px-3 py-2 sm:px-4">
+            <Alert variant="warning">
+              <AlertDescription>
+                Team handoffs to linked environments are pending. Assignments use available models
+                on this environment.
+              </AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
       </SettingsSection>
       {team.members.map((member) => (
         <MemberSection
@@ -263,6 +287,7 @@ function TeamSettings({ environmentId }: { readonly environmentId: EnvironmentId
           members={team.members}
           settings={settings}
           environmentId={environmentId}
+          linkedEnvironments={linkedEnvironments}
           canWrite={canWrite}
           onChange={(patch) => updateMember(member.id, patch)}
           onRemove={() => saveMembers(team.members.filter((entry) => entry.id !== member.id))}
@@ -291,6 +316,7 @@ function MemberSection({
   members,
   settings,
   environmentId,
+  linkedEnvironments,
   canWrite,
   onChange,
   onRemove,
@@ -299,11 +325,12 @@ function MemberSection({
   readonly members: ReadonlyArray<TeamMember>;
   readonly settings: UnifiedSettings;
   readonly environmentId: EnvironmentId;
+  readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly canWrite: boolean;
   readonly onChange: (patch: Partial<TeamMember>) => void;
   readonly onRemove: () => void;
 }) {
-  const setChain = (chain: ReadonlyArray<ModelSelection>) => {
+  const setChain = (chain: ReadonlyArray<TeamTarget>) => {
     const [first, ...rest] = chain;
     if (first) onChange({ chain: [first, ...rest] });
   };
@@ -431,12 +458,24 @@ function MemberSection({
         <span className="text-sm">Models, in order</span>
         {member.chain.map((selection, index) => (
           <ChainEntry
-            key={`${selection.instanceId}:${selection.model}:${member.chain.slice(0, index).filter((earlier) => earlier.instanceId === selection.instanceId && earlier.model === selection.model).length}`}
+            key={JSON.stringify([
+              selection.environmentId,
+              selection.instanceId,
+              selection.model,
+              member.chain
+                .slice(0, index)
+                .filter(
+                  (earlier) =>
+                    earlier.environmentId === selection.environmentId &&
+                    earlier.instanceId === selection.instanceId &&
+                    earlier.model === selection.model,
+                ).length,
+            ])}
             index={index}
             selection={selection}
             count={member.chain.length}
-            settings={settings}
             environmentId={environmentId}
+            linkedEnvironments={linkedEnvironments}
             canWrite={canWrite}
             onChange={(next) =>
               setChain(member.chain.map((entry, position) => (position === index ? next : entry)))
@@ -491,8 +530,8 @@ function ChainEntry({
   index,
   count,
   selection,
-  settings,
   environmentId,
+  linkedEnvironments,
   canWrite,
   onChange,
   onMove,
@@ -500,24 +539,74 @@ function ChainEntry({
 }: {
   readonly index: number;
   readonly count: number;
-  readonly selection: ModelSelection;
-  readonly settings: UnifiedSettings;
+  readonly selection: TeamTarget;
   readonly environmentId: EnvironmentId;
+  readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly canWrite: boolean;
-  readonly onChange: (next: ModelSelection) => void;
+  readonly onChange: (next: TeamTarget) => void;
   readonly onMove: (offset: -1 | 1) => void;
   readonly onRemove: () => void;
 }) {
-  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const targetEnvironmentId = selection.environmentId ?? environmentId;
+  const localTarget = targetEnvironmentId === environmentId;
+  const catalog = useEnvironmentProviders();
+  const settings = useEnvironmentSettings(targetEnvironmentId);
+  const providers = catalog.get(targetEnvironmentId) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, null);
   const activeEntry = entries.find((entry) => entry.instanceId === selection.instanceId);
+  const environmentNames = new Map(linkedEnvironments);
+  environmentNames.set(environmentId, "This environment");
+  if (!localTarget && !environmentNames.has(targetEnvironmentId)) {
+    environmentNames.set(targetEnvironmentId, targetEnvironmentId);
+  }
+  const changeEnvironment = (next: EnvironmentId | null) => {
+    if (!next || targetEnvironmentId === next) return;
+    const provider = catalog
+      .get(next)
+      ?.find((provider) => provider.enabled && provider.models.length > 0);
+    if (!provider) return;
+    const model = getDefaultProviderInstanceModel(catalog.get(next) ?? [], provider.instanceId);
+    if (model === undefined) return;
+    onChange({
+      ...createModelSelection(provider.instanceId, model),
+      ...(next === environmentId ? {} : { environmentId: next }),
+    });
+  };
+  const location = localTarget ? {} : { environmentId: targetEnvironmentId };
   const pickModel = (instanceId: ProviderInstanceId, model: string) =>
-    onChange(pickModelSelection(selection, instanceId, model));
+    onChange({ ...pickModelSelection(selection, instanceId, model), ...location });
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <span className="w-5 text-xs text-muted-foreground">{index + 1}.</span>
+      {environmentNames.size > 1 ? (
+        <Select value={targetEnvironmentId} onValueChange={changeEnvironment}>
+          <SelectTrigger
+            size="sm"
+            disabled={!canWrite}
+            aria-label={`Environment for model ${index + 1}`}
+          >
+            <SelectValue>{environmentNames.get(targetEnvironmentId)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {[...environmentNames].map(([id, label]) => (
+              <SelectItem
+                key={id}
+                value={id}
+                disabled={
+                  id !== targetEnvironmentId &&
+                  !catalog
+                    .get(id)
+                    ?.some((provider) => provider.enabled && provider.models.length > 0)
+                }
+              >
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      ) : null}
       <ProviderModelPicker
-        environmentId={environmentId}
+        environmentId={targetEnvironmentId}
         activeInstanceId={selection.instanceId}
         model={selection.model}
         lockedProvider={null}
@@ -529,9 +618,10 @@ function ChainEntry({
           selection.model,
         )}
         triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+        disabled={!canWrite || entries.length === 0}
         onInstanceModelChange={pickModel}
       />
-      {activeEntry ? (
+      {activeEntry && canWrite ? (
         <TraitsPicker
           provider={activeEntry.driverKind}
           models={activeEntry.models}
@@ -540,7 +630,10 @@ function ChainEntry({
           allowPromptInjectedEffort={false}
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
           onModelOptionsChange={(options) =>
-            onChange(createModelSelection(selection.instanceId, selection.model, options))
+            onChange({
+              ...createModelSelection(selection.instanceId, selection.model, options),
+              ...location,
+            })
           }
         />
       ) : null}

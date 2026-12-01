@@ -1,13 +1,16 @@
 import {
   isProviderAvailable,
+  type EnvironmentId,
   type ModelSelection,
   type ProviderOptionDescriptor,
   type ServerProvider,
   type ServerProviderModel,
   type TeamMember,
   type TeamMemberRole,
+  type TeamTarget,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { isLocalRunnerModel } from "@t3tools/shared/usageLimits";
 
 const TEAM_HANDLE_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -108,10 +111,15 @@ export interface SuggestedTeam {
 }
 
 /**
- * The starting roster: Claude Opus leads, Codex then Gemini 4 Neon builds, Gemini researches and
- * runs unattended work. Targets come from the connected providers; a missing one is left out.
+ * The starting roster uses local OpenCode models for the Runner, with Gemini as a fallback.
  */
-export function buildSuggestedTeam(providers: ReadonlyArray<ServerProvider>): SuggestedTeam {
+export function buildSuggestedTeam(
+  providers: ReadonlyArray<ServerProvider>,
+  linkedProviders: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly providers: ReadonlyArray<ServerProvider>;
+  }> = [],
+): SuggestedTeam {
   const missing: string[] = [];
   const pick = (
     driver: string,
@@ -144,12 +152,27 @@ export function buildSuggestedTeam(providers: ReadonlyArray<ServerProvider>): Su
     const gemini = models.filter((model) => /^gemini-/i.test(model.slug));
     return gemini.find((model) => model.isDefault) ?? gemini[0];
   });
+  const localRunners = (providers: ReadonlyArray<ServerProvider>, environmentId?: EnvironmentId) =>
+    providers.filter(usable).flatMap((provider) => {
+      const local = provider.models.filter((model) =>
+        isLocalRunnerModel(provider.driver, model.slug),
+      );
+      const model = defaultOrFirst(local);
+      return model
+        ? [
+            {
+              ...createModelSelection(provider.instanceId, model.slug),
+              ...(environmentId === undefined ? {} : { environmentId }),
+            },
+          ]
+        : [];
+    });
 
   const chain = (...selections: ReadonlyArray<ModelSelection | null>) =>
     selections.filter((selection): selection is ModelSelection => selection !== null);
   const build = (
     member: Omit<TeamMember, "chain">,
-    selections: ReadonlyArray<ModelSelection>,
+    selections: ReadonlyArray<TeamTarget>,
   ): TeamMember[] => {
     const [first, ...rest] = selections;
     return first ? [{ ...member, chain: [first, ...rest] }] : [];
@@ -193,7 +216,13 @@ export function buildSuggestedTeam(providers: ReadonlyArray<ServerProvider>): Su
         instructions: "Do routine and scheduled work without supervision, and report briefly.",
         unattended: true,
       },
-      chain(gemini),
+      [
+        ...localRunners(providers),
+        ...linkedProviders.flatMap(({ environmentId, providers }) =>
+          localRunners(providers, environmentId),
+        ),
+        ...chain(gemini),
+      ],
     ),
   ];
   return { members, missing: [...new Set(missing)] };

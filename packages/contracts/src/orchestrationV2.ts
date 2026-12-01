@@ -929,7 +929,11 @@ export const OrchestrationV2TeamTask = Schema.Struct({
   /** The member leads a team in its project and may assign members there. */
   projectLead: Schema.optional(Schema.Literal(true)),
   fallbackFrom: Schema.optional(
-    Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String }),
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      model: Schema.String,
+      environmentId: Schema.optionalKey(EnvironmentId),
+    }),
   ),
 });
 export type OrchestrationV2TeamTask = typeof OrchestrationV2TeamTask.Type;

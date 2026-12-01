@@ -2,11 +2,27 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ModelSelection } from "./modelSelection.ts";
+import { ModelSelection, TeamTarget } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
 const encodeModelSelection = Schema.encodeUnknownEffect(ModelSelection);
+const decodeTeamTarget = Schema.decodeUnknownEffect(TeamTarget);
+const encodeTeamTarget = Schema.encodeEffect(TeamTarget);
+
+it.effect("TeamTarget preserves its environment while migrating older model selections", () =>
+  Effect.gen(function* () {
+    const model = '["ollama","qwen3:8b"]';
+    const legacy = yield* decodeTeamTarget({ provider: "opencode", model });
+    assert.deepStrictEqual(legacy, { instanceId: ProviderInstanceId.make("opencode"), model });
+    const linked = yield* decodeTeamTarget({ ...legacy, environmentId: "pc" });
+    assert.deepStrictEqual(yield* encodeTeamTarget(linked), {
+      instanceId: "opencode",
+      model,
+      environmentId: "pc",
+    });
+  }),
+);
 
 it.effect("ModelSelection migrates legacy `provider` field to `instanceId`", () =>
   Effect.gen(function* () {

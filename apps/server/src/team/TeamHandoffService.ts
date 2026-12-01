@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EnvironmentId,
   NodeId,
   OrchestrationDispatchCommandError,
   OrchestratorMcpFailure,
@@ -57,7 +58,11 @@ export const TeamAssignedTask = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   fellBackFrom: Schema.optionalKey(
-    Schema.Struct({ providerInstanceId: ProviderInstanceId, model: Schema.String }),
+    Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      model: Schema.String,
+      environmentId: Schema.optionalKey(EnvironmentId),
+    }),
   ),
 });
 export type TeamAssignedTask = typeof TeamAssignedTask.Type;
@@ -218,6 +223,10 @@ const make = Effect.gen(function* () {
       const unattended = provenance.unattended || leadProvenance?.unattended === true;
       const untrusted = provenance.untrusted || leadProvenance?.untrusted === true;
       const providers = yield* registry.getProviders;
+      const assignedMembers = new Set(input.assignments.map(({ member }) => member));
+      const locationOptions = yield* teamService.locations(
+        team.members.filter((member) => assignedMembers.has(member.id)),
+      );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());
 
@@ -285,9 +294,13 @@ const make = Effect.gen(function* () {
                   ),
                 );
           const blocked = new Set<(typeof member.chain)[number]>();
+          const localTargets = member.chain.filter(
+            ({ environmentId }) =>
+              environmentId === undefined || environmentId === locationOptions.environmentId,
+          );
           let admissionMessage: string | undefined;
           if (unattended) {
-            for (const modelSelection of member.chain) {
+            for (const modelSelection of localTargets) {
               const eligible = yield* admission
                 .check({ modelSelection, role: member.role })
                 .pipe(Effect.result);
@@ -310,11 +323,18 @@ const make = Effect.gen(function* () {
             now,
             {
               thresholdPercent: team.reservePercent,
+              ...locationOptions,
               eligible: (selection) => !blocked.has(selection),
             },
           );
+          if (selected.type === "linked") {
+            return yield* failure(
+              "provider_unavailable",
+              `Team handoffs to linked environment "${selected.label}" are not yet supported. Add an available model on this environment to ${member.label}'s chain.`,
+            );
+          }
           if (selected.type !== "selected") {
-            if (blocked.size === member.chain.length && admissionMessage !== undefined) {
+            if (blocked.size === localTargets.length && admissionMessage !== undefined) {
               return yield* failure("provider_unavailable", admissionMessage);
             }
             return yield* failure(
@@ -390,6 +410,9 @@ const make = Effect.gen(function* () {
                       fallbackFrom: {
                         instanceId: selected.fellBackFrom.instanceId,
                         model: selected.fellBackFrom.model,
+                        ...(selected.fellBackFrom.environmentId === undefined
+                          ? {}
+                          : { environmentId: selected.fellBackFrom.environmentId }),
                       },
                     }),
               },
@@ -420,6 +443,9 @@ const make = Effect.gen(function* () {
                   fellBackFrom: {
                     providerInstanceId: selected.fellBackFrom.instanceId,
                     model: selected.fellBackFrom.model,
+                    ...(selected.fellBackFrom.environmentId === undefined
+                      ? {}
+                      : { environmentId: selected.fellBackFrom.environmentId }),
                   },
                 }),
           })),
@@ -448,6 +474,12 @@ const make = Effect.gen(function* () {
       }
       const lead = team.members.find((member) => member.role === "lead");
       if (lead === undefined) return yield* fail("Add a Lead to the team first.");
+      const { environmentId } = yield* teamService.locations([]);
+      const leadTarget = lead.chain.find(
+        (target) => target.environmentId === undefined || target.environmentId === environmentId,
+      );
+      if (leadTarget === undefined)
+        return yield* fail("Add a model on this environment to the Lead.");
       const { projectId } = yield* managedFolders.ensureScratchProject.pipe(
         Effect.mapError((cause) => fail(cause.message, cause)),
       );
@@ -456,7 +488,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(`team-thread:${yield* random.uuidV4()}`),
           projectId,
           title: "team",
-          modelSelection: lead.chain[0],
+          modelSelection: leadTarget,
           runtimeMode: "full-access",
           interactionMode: "default",
           workspaceStrategy: { type: "root" },

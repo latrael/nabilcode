@@ -4,7 +4,7 @@ The team is a roster of named members you set up in **Settings → Team**. Each 
 
 ## Set up a roster
 
-Open **Settings → Team** and choose **Add suggested team** to start from the providers you have connected: a Lead on Claude Opus, a Builder on Codex then Gemini 4 Neon, and Research and Runner on Gemini. A model that is not available is left out, and the page says which. You can also add members one at a time.
+Open **Settings → Team** and choose **Add suggested team**. The suggested roster uses Claude Opus for Lead, Codex then Gemini 4 Neon for Builder, and Gemini for Research. The Runner starts with available local OpenCode targets, followed by Gemini. The page lists any suggested cloud models it could not find. You can also add members one at a time.
 
 For each member you can set:
 
@@ -12,11 +12,11 @@ For each member you can set:
 - **Role:** the roster needs exactly one Lead.
 - **Instructions:** what the member is for.
 - **Unattended:** lets the app pick this member for scheduled and background work with nobody watching.
-- **Models, in order:** the first model with usage left is the one used.
+- **Models, in order:** put your preferred model first and fallbacks after it.
 
 ## Fallback and the reserve
 
-When the app picks a model for a member on its own, it walks the member's list and skips a model whose provider is disabled or signed out, or whose usage window has reached the reserve, 85% by default. The reserve keeps the last part of each window for work you start yourself. A window that has reset counts as fresh, and a provider that reports no limits is treated as having room.
+When the app picks a model for a member on its own, it walks the member's list and skips offline environments, providers that are disabled or signed out, and models that have reached the reserve, 85% by default. The reserve keeps the last part of each usage window for work you start yourself. A window that has reset counts as fresh. Providers with unknown limits remain eligible. OpenCode's local Ollama and LM Studio models have no service quota and still count toward any time budget.
 
 You can change the reserve on the same page. If every model in a list is out, the member is unavailable until the earliest window resets.
 
@@ -24,7 +24,7 @@ Agents can call `t3_team_roster` to see each member, the model it would get righ
 
 ## The Team thread
 
-Choose **Create Team thread** in **Settings → Team** to start a General channel named "team". The Lead runs there on the first model in its list, in full access. **Open** jumps to it, and **Unlink** stops treating it as the Team thread without deleting it.
+Choose **Create Team thread** in **Settings → Team** to start a General channel named "team". The Lead runs there on the first model in its list on the roster's environment, in full access. **Open** jumps to it, and **Unlink** stops treating it as the Team thread without deleting it.
 
 Ask the Lead for something and it hands parts of the work to members. Each member's task shows in the thread as a delegated task card and runs on the member's current model, falling back down its list past the reserve. A task can run in another project, so the Lead can send a Builder to work in a repository. When a member finishes, its result wakes the Lead, which carries on from there. Members never get more access than the Team thread has.
 
@@ -37,6 +37,19 @@ For bigger work in one repository, the Lead can start a project team: it hands t
 A project lead can only assign work in its own project, and its members cannot assign work at all.
 
 Only the Lead in the Team thread can assign work. Talking to a member directly with `@` arrives in a later update.
+
+## Run local models on another computer
+
+You can run a Team on the computer that hosts your models and open its Team thread from your usual computer.
+
+1. Install [Ollama](https://ollama.com/download) on the computer that will run the models. Start Ollama and download a local model, for example `ollama pull qwen3:8b`. With LM Studio, download a model and start its local server.
+2. Install [OpenCode](https://opencode.ai/docs/) on that computer. Open `/models` in OpenCode and confirm your Ollama or LM Studio model appears. See [OpenCode's local model setup](https://opencode.ai/docs/models/#local) for custom ports and model discovery.
+3. Run a T3 Code server on that computer. In its **Settings → Providers**, [add OpenCode from the ACP Registry](./providers-acp.md#add-an-agent). To use your installed executable, set **Executable override**. Confirm that the model appears in the T3 Code model picker.
+4. [Connect the client to that computer and link the two environments](./remote-access.md#link-another-environment). On the computer hosting OpenCode, open **Settings → Team**. Add or edit the **Runner**, put its local OpenCode model first, and add a free cloud model you have access to below it. Enable **Unattended** for background assignments.
+
+You can also save a linked environment's model in a roster on your usual computer. Connect the client to that environment to load its model list. **Add suggested team** can pick up its local models, or you can add a model row, choose the linked environment, and pick its model. Team assignments currently use the next available model on the roster's environment. If the linked row is reachable and no local fallback is available, the Team reports that linked handoffs are pending.
+
+Direct linked delegation with `delegate_task` already works. Team handoffs still need to record the destination before launching work so a retry after a dropped connection can recover the original task without starting a duplicate on a cloud fallback.
 
 ## Who's doing what
 

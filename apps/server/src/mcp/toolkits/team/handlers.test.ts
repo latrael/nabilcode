@@ -15,6 +15,8 @@ import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as TeamLedger from "../../../team/TeamLedger.ts";
 import * as TeamService from "../../../team/TeamService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as UsageAwareness from "../../../usage/UsageAwareness.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -129,6 +131,10 @@ it.effect("shows each member's target now, its fallback, and its usage", () =>
             TeamService.layer.pipe(
               Layer.provideMerge(
                 Layer.mergeAll(
+                  Layer.mock(PeerLinks.PeerLinks)({}),
+                  Layer.mock(ServerEnvironment.ServerEnvironment)({
+                    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:team")),
+                  }),
                   ServerSettings.ServerSettingsService.layerTest({
                     team: {
                       members: [

@@ -2,6 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import {
   formatDuration,
   formatUsageNote,
+  isLocalRunnerModel,
   limitsNotice,
   liveUsageWindows,
 } from "@t3tools/shared/usageLimits";
@@ -27,6 +28,8 @@ export const ProviderInstanceUsage = Schema.Struct({
       models: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
+  /** These models are exempt from every account window. */
+  unlimitedModels: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Why no windows are listed: the provider reports none, or its last check failed. */
   notice: Schema.optionalKey(Schema.String),
 });
@@ -46,7 +49,15 @@ export class UsageAwareness extends Context.Service<
 >()("t3/usage/UsageAwareness") {}
 
 function instanceUsage(provider: ServerProvider, now: number): ProviderInstanceUsage {
-  const windows = liveUsageWindows(provider, now).map((window) => {
+  const unlimitedModels =
+    provider.driver === "acpRegistry"
+      ? provider.models
+          .filter(({ slug }) => isLocalRunnerModel(provider.driver, slug))
+          .map(({ slug }) => slug)
+      : [];
+  const allModelsUnlimited =
+    unlimitedModels.length > 0 && unlimitedModels.length === provider.models.length;
+  const windows = (allModelsUnlimited ? [] : liveUsageWindows(provider, now)).map((window) => {
     const resetsAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
     return {
       label: window.label,
@@ -57,8 +68,9 @@ function instanceUsage(provider: ServerProvider, now: number): ProviderInstanceU
       ...(window.modelIds === undefined ? {} : { models: window.modelIds }),
     };
   });
-  const notice =
-    provider.usageLimits === undefined
+  const notice = allModelsUnlimited
+    ? "Local models have no service quota."
+    : provider.usageLimits === undefined
       ? "No limits reported."
       : (limitsNotice(provider.usageLimits) ??
         (windows.length === 0 ? "Every window reset since the last check." : undefined));
@@ -67,6 +79,7 @@ function instanceUsage(provider: ServerProvider, now: number): ProviderInstanceU
     provider: provider.driver,
     name: provider.displayName?.trim() || String(provider.driver),
     windows,
+    ...(unlimitedModels.length === 0 ? {} : { unlimitedModels }),
     ...(notice === undefined ? {} : { notice }),
   };
 }

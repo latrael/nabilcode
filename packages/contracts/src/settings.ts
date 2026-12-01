@@ -33,7 +33,7 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   ProviderOptionSelections,
 } from "./model.ts";
-import { ModelSelection } from "./modelSelection.ts";
+import { ModelSelection, TeamTarget } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1397,8 +1397,8 @@ export const TeamMember = Schema.Struct({
   label: TrimmedNonEmptyString,
   role: TeamMemberRole,
   instructions: Schema.String,
-  /** Targets in order of preference; later entries stand in when earlier ones are out of usage. */
-  chain: Schema.NonEmptyArray(ModelSelection),
+  /** Targets in order of preference; later entries stand in when earlier ones are unavailable. */
+  chain: Schema.NonEmptyArray(TeamTarget),
   /** Whether the app may pick this member on its own, with no user present. */
   unattended: Schema.Boolean,
 });

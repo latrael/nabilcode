@@ -16,18 +16,22 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageAwareness from "../usage/UsageAwareness.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TeamHandoffService from "./TeamHandoffService.ts";
 import * as TeamService from "./TeamService.ts";
@@ -42,9 +46,11 @@ const helperThreadId = ThreadId.make("thread:helper");
 const memberThreadId = ThreadId.make("thread:member");
 const userMessageId = MessageId.make("message:user");
 const checkedAt = "2026-09-03T11:00:00.000Z";
+const home = EnvironmentId.make("environment:team");
+const pc = EnvironmentId.make("environment:pc");
 
 const scope = (threadId = teamThreadId): McpInvocationScope => ({
-  environmentId: EnvironmentId.make("environment:team"),
+  environmentId: home,
   requestNamespace: "provider-session:lead",
   thread: {
     threadId,
@@ -60,6 +66,7 @@ const target = (instanceId: string, model: string) => ({
   instanceId: ProviderInstanceId.make(instanceId),
   model,
 });
+const pcTarget = { ...target("opencode", "ollama/qwen3:8b"), environmentId: pc };
 
 const members: ReadonlyArray<TeamMember> = [
   {
@@ -124,6 +131,8 @@ const harness = (options: {
   readonly untrusted?: boolean;
   readonly blockCodex?: boolean;
   readonly codexDisabledInMemberProject?: boolean;
+  readonly pcStatus?: "reachable" | "unreachable" | "expired";
+  readonly pcOnly?: boolean;
 }) => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const thread = (
@@ -222,6 +231,7 @@ const harness = (options: {
     ],
   ]);
   const layer = TeamHandoffService.layer.pipe(
+    Layer.provide(TeamService.layer.pipe(Layer.provide(UsageAwareness.layer))),
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -240,7 +250,14 @@ const harness = (options: {
               : Effect.void,
         }),
         ServerSettings.ServerSettingsService.layerTest({
-          team: { threadId: teamThreadId, members: [...members] },
+          team: {
+            threadId: teamThreadId,
+            members: members.map((member) =>
+              options.pcStatus !== undefined && member.id === "builder"
+                ? { ...member, chain: options.pcOnly ? [pcTarget] : [pcTarget, ...member.chain] }
+                : member,
+            ),
+          },
           providerInstances: {
             [ProviderInstanceId.make("antigravity")]: {
               driver: ProviderDriverKind.make("antigravity"),
@@ -310,21 +327,28 @@ const harness = (options: {
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "" }),
         Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-        Layer.mock(TeamService.TeamService)({
-          roster: Effect.succeed({
-            reservePercent: 85,
-            members: [
-              {
-                id: "builder",
-                label: "Builder",
-                role: "builder",
-                unattended: true,
-                instructions: "",
-                target: target("codex", "gpt-6.1-sol"),
-                windows: [],
-              },
-            ],
-          }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(home),
+        }),
+        Layer.mock(PeerLinks.PeerLinks)({
+          enabled: Effect.succeed(options.pcStatus !== undefined),
+          list: Effect.succeed(
+            options.pcStatus === undefined
+              ? []
+              : [
+                  {
+                    environmentId: pc,
+                    label: "PC",
+                    access: "approval-required",
+                    urls: [],
+                    linkedAt: DateTime.makeUnsafe(checkedAt),
+                    expiresAt: DateTime.makeUnsafe("2026-10-03T11:00:00.000Z"),
+                    lastReachedAt: null,
+                    lastError: null,
+                    status: options.pcStatus,
+                  },
+                ],
+          ),
         }),
       ),
     ),
@@ -414,6 +438,48 @@ describe("TeamHandoffService.assign", () => {
           request?.type === "delegated_task.request" && request.modelSelection,
           target("antigravity", "gemini-4-neon"),
         );
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect.each(["unreachable", "expired", "reachable"] as const)(
+    "falls back to the first usable model here with a %s linked PC",
+    (pcStatus) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-09-03T12:00:00.000Z"));
+        const { dispatched, layer } = harness({ pcStatus, codexUsedPercent: 90 });
+        yield* Effect.gen(function* () {
+          const service = yield* TeamHandoffService.TeamHandoffService;
+          const result = yield* service.assign(scope(), {
+            assignments: [{ member: "builder", task: "Run the checks." }],
+          });
+          assert.equal(result.tasks[0]?.model, "gemini-4-neon");
+          assert.deepEqual(result.tasks[0]?.fellBackFrom, {
+            providerInstanceId: pcTarget.instanceId,
+            model: pcTarget.model,
+            environmentId: pc,
+          });
+          assert.deepEqual(requests(dispatched)[0]?.team?.fallbackFrom, pcTarget);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("explains the linked handoff gap before starting any assignment", () =>
+    Effect.gen(function* () {
+      const { dispatched, layer } = harness({ pcStatus: "reachable", pcOnly: true });
+      yield* Effect.gen(function* () {
+        const service = yield* TeamHandoffService.TeamHandoffService;
+        const refused = yield* Effect.flip(
+          service.assign(scope(), {
+            assignments: [
+              { member: "research", task: "Inspect the logs." },
+              { member: "builder", task: "Run the checks." },
+            ],
+          }),
+        );
+        assert.equal(refused.code, "provider_unavailable");
+        assert.include(refused.message, 'Team handoffs to linked environment "PC"');
+        assert.isEmpty(dispatched);
       }).pipe(Effect.provide(layer));
     }),
   );

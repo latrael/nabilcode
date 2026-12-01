@@ -227,6 +227,16 @@ describe("team target selection", () => {
   const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const agy = { instanceId: ProviderInstanceId.make("agy"), model: "gemini-4-neon" };
   const chain = { chain: [codex, agy] as const };
+  const pc = EnvironmentId.make("pc");
+  const localModel = '["ollama","qwen3:8b"]';
+  const openCode = provider({
+    instanceId: ProviderInstanceId.make("opencode"),
+    driver: ProviderDriverKind.make("acpRegistry"),
+    usageLimits: {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [{ ...window, usedPercent: 100 }],
+    },
+  });
   const spent = (usedPercent: number, resetsAt: string = window.resetsAt) =>
     provider({
       usageLimits: {
@@ -262,6 +272,44 @@ describe("team target selection", () => {
       type: "selected",
       selection: codex,
     });
+  });
+
+  it.each([localModel, "ollama/qwen3:8b", '["lmstudio","qwen/qwen3"]'])(
+    "keeps the local model %s eligible despite a spent account window",
+    (model) => {
+      const selection = { instanceId: openCode.instanceId, model };
+      expect(
+        selectTeamTarget({ chain: [selection, agy] }, [openCode, antigravity()], now, {
+          thresholdPercent: 85,
+        }),
+      ).toEqual({ type: "selected", selection });
+      expect(formatUsageNote(openCode, model, now)).toBeUndefined();
+    },
+  );
+
+  it.each(['["ollama-cloud","qwen3"]', "ollama/qwen3:cloud", "ollama/qwen3:480b-cloud"])(
+    "applies the reserve to the cloud model %s",
+    (model) => {
+      const selection = { instanceId: openCode.instanceId, model };
+      expect(
+        selectTeamTarget({ chain: [selection, agy] }, [openCode, antigravity()], now, {
+          thresholdPercent: 85,
+        }),
+      ).toEqual({ type: "selected", selection: agy, fellBackFrom: selection });
+    },
+  );
+
+  it("skips an offline target even if this environment has the same instance ID", () => {
+    const first = { instanceId: openCode.instanceId, model: localModel, environmentId: pc };
+    const sameInstanceHere = provider({
+      instanceId: openCode.instanceId,
+      driver: openCode.driver,
+    });
+    expect(
+      selectTeamTarget({ chain: [first, agy] }, [sameInstanceHere, antigravity()], now, {
+        thresholdPercent: 85,
+      }),
+    ).toEqual({ type: "selected", selection: agy, fellBackFrom: first });
   });
 
   it("uses a target again once its window has reset", () => {

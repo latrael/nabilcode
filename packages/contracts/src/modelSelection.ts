@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderOptionSelections } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
@@ -19,33 +19,48 @@ const ModelSelectionSource = Schema.Struct({
   options: Schema.optional(Schema.Unknown),
 });
 
+function normalizeModelSelection(raw: typeof ModelSelectionSource.Type) {
+  return {
+    instanceId:
+      raw.instanceId !== undefined
+        ? raw.instanceId
+        : typeof raw.provider === "string"
+          ? raw.provider
+          : undefined,
+    model: raw.model,
+    ...(raw.options == null ? {} : { options: raw.options }),
+  } as typeof ModelSelectionWire.Encoded;
+}
+
 export const ModelSelection = ModelSelectionSource.pipe(
   Schema.decodeTo(
     ModelSelectionWire,
     SchemaTransformation.transformEffect({
-      decode: (raw) => {
-        const instanceIdSource =
-          raw.instanceId !== undefined
-            ? raw.instanceId
-            : typeof raw.provider === "string"
-              ? raw.provider
-              : undefined;
-        const base: Record<string, unknown> = {
-          instanceId: instanceIdSource,
-          model: raw.model,
-        };
-        if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
-        return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
-      },
-      encode: (value) => {
-        const base: Record<string, unknown> = {
-          instanceId: value.instanceId,
-          model: value.model,
-        };
-        if (value.options !== undefined) base.options = value.options;
-        return Effect.succeed(base as typeof ModelSelectionSource.Encoded);
-      },
+      decode: (raw) => Effect.succeed(normalizeModelSelection(raw)),
+      encode: Effect.succeed,
     }),
   ),
 );
 export type ModelSelection = typeof ModelSelection.Type;
+
+/** A roster entry defaults to the environment that owns the roster. */
+export const TeamTarget = Schema.Struct({
+  ...ModelSelectionSource.fields,
+  environmentId: Schema.optionalKey(Schema.toEncoded(EnvironmentId)),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      ...ModelSelectionWire.fields,
+      environmentId: Schema.optionalKey(EnvironmentId),
+    }),
+    SchemaTransformation.transformEffect({
+      decode: (raw) =>
+        Effect.succeed({
+          ...normalizeModelSelection(raw),
+          ...(raw.environmentId === undefined ? {} : { environmentId: raw.environmentId }),
+        }),
+      encode: Effect.succeed,
+    }),
+  ),
+);
+export type TeamTarget = typeof TeamTarget.Type;
