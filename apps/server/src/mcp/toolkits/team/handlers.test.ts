@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as TeamLedger from "../../../team/TeamLedger.ts";
 import * as TeamService from "../../../team/TeamService.ts";
 import * as UsageAwareness from "../../../usage/UsageAwareness.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -39,6 +41,13 @@ const provider = (
   skills: [],
   ...overrides,
 });
+
+const snapshot = {
+  teamThreadId: ThreadId.make("thread:team"),
+  needsYou: [],
+  inFlight: [],
+  recentlyDone: [],
+};
 
 const target = (instanceId: string, model: string) => ({
   instanceId: ProviderInstanceId.make(instanceId),
@@ -97,6 +106,12 @@ it.effect("shows each member's target now, its fallback, and its usage", () =>
         },
       ],
     });
+    const ledger = yield* toolkit.handle("t3_team_ledger", {}).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((parts) => parts.at(-1)?.result),
+    );
+    expect(ledger).toEqual(snapshot);
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(TeamHandlers.layer).pipe(
@@ -110,6 +125,7 @@ it.effect("shows each member's target now, its fallback, and its usage", () =>
               capabilities: new Set(["orchestration" as const]),
               issuedAt: 0,
             }),
+            Layer.mock(TeamLedger.TeamLedger)({ ledger: Effect.succeed(snapshot) }),
             TeamService.layer.pipe(
               Layer.provideMerge(
                 Layer.mergeAll(

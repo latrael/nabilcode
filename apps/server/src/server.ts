@@ -125,6 +125,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as TeamHandoffService from "./team/TeamHandoffService.ts";
+import * as TeamLedger from "./team/TeamLedger.ts";
 import * as TeamService from "./team/TeamService.ts";
 import * as UsageAwareness from "./usage/UsageAwareness.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -596,6 +597,12 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(UsageAwareness.layerTurnNote),
+  Layer.provide(
+    TeamLedger.layerTurnNote.pipe(
+      Layer.provide(TeamLedger.layer),
+      Layer.provide(ProjectionStoreV2.layer),
+    ),
+  ),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
@@ -744,7 +751,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(CabinetAgentContext.layer.pipe(Layer.provide(CabinetService.layer))),
   // Turns tell each agent its own usage, and the usage MCP tool lists every instance's. The team
   // roster tool reads members and their targets through the team service.
-  Layer.provideMerge(TeamService.layer.pipe(Layer.provideMerge(UsageAwareness.layer))),
+  // The ledger tool, `team.ledger`, and Telegram's /status read what the team is doing.
+  Layer.provideMerge(
+    Layer.mergeAll(
+      TeamService.layer.pipe(Layer.provideMerge(UsageAwareness.layer)),
+      TeamLedger.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+    ),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
   Layer.provideMerge(SecretCheck.layer),

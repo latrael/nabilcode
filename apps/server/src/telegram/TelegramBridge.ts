@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,6 +33,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamLedger from "../team/TeamLedger.ts";
 import * as VoiceNoteTranscriber from "../speech/VoiceNoteTranscriber.ts";
 import * as TelegramApi from "./TelegramApi.ts";
 import {
@@ -119,6 +121,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
+  const teamLedger = yield* TeamLedger.TeamLedger;
   const transcriber = yield* VoiceNoteTranscriber.VoiceNoteTranscriber;
   const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
   const http = yield* HttpClient.HttpClient;
@@ -208,6 +211,17 @@ const make = Effect.gen(function* () {
     ) {
       const shell = yield* mappedThread(threadId);
       if (shell === undefined) return yield* sendPicker(chatId, "No thread picked yet. Pick one:");
+      const { team } = yield* settings.getSettings;
+      if (team.threadId === threadId) {
+        const snapshot = yield* teamLedger.ledger.pipe(Effect.option);
+        if (snapshot._tag === "Some") {
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          return yield* api.sendMessage({
+            chatId,
+            text: TeamLedger.formatLedgerStatus(snapshot.value, now),
+          });
+        }
+      }
       const status =
         shell.pendingRuntimeRequest !== null
           ? "waiting for your answer"

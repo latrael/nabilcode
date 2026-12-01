@@ -48,6 +48,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
+import * as TeamLedger from "../team/TeamLedger.ts";
 import * as UsageAwareness from "../usage/UsageAwareness.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
@@ -719,6 +720,7 @@ export const layer: Layer.Layer<
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const usageTurnNote = yield* UsageAwareness.UsageTurnNote;
+    const teamLedgerTurnNote = yield* TeamLedger.TeamLedgerTurnNote;
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -2175,12 +2177,16 @@ export const layer: Layer.Layer<
           text: entry.text,
         }));
         // Slash commands go verbatim: a provider would read a note beside one as its arguments.
-        const usageNote = input.message.text.trimStart().startsWith("/")
-          ? undefined
-          : yield* usageTurnNote.read({
-              instanceId: input.modelSelection.instanceId,
-              model: input.modelSelection.model,
-            });
+        const turnNotes = input.message.text.trimStart().startsWith("/")
+          ? []
+          : [
+              yield* usageTurnNote.read({
+                instanceId: input.modelSelection.instanceId,
+                model: input.modelSelection.model,
+              }),
+              yield* teamLedgerTurnNote.read(input.run.threadId),
+            ].filter((note) => note !== undefined);
+        const usageNote = turnNotes.length === 0 ? undefined : turnNotes.join("\n\n");
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

@@ -252,6 +252,19 @@ export check's workspace selectors as more workspaces become clean. Review calle
 deleting code; production mode can also report development scripts and test fixtures.
 Runtime-discovered entrypoints and dependency exceptions belong in [knip.jsonc](../../knip.jsonc).
 
+## Landing changes through staging
+
+Pull requests run only the quick checks (agent context budget, size label). Full CI runs on pushes
+to `staging`, and a new push cancels the run in progress, so one run tests a whole batch:
+
+1. Reset `staging` to `main`, then squash each ready pull request onto it as `<title> (#<n>)`.
+2. Push `staging` and wait for CI.
+3. When it is green, fast-forward `main` to it: `git push origin staging:main`. Close the pull
+   requests with a note naming the commit, and close the issues they fix.
+
+If the run fails, fix it on `staging` and push again; `main` never sees a red batch. To run CI on
+another branch, start the CI workflow by hand from the Actions tab.
+
 ## Desktop artifacts
 
 Local artifact builds are unsigned by default and write to `release/`:

@@ -3,6 +3,8 @@ import {
   NodeId,
   OrchestrationDispatchCommandError,
   OrchestratorMcpFailure,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Run,
   ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -29,6 +31,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TeamService from "./TeamService.ts";
 
 export const TeamAssignment = Schema.Struct({
   member: TrimmedNonEmptyString,
@@ -36,6 +39,7 @@ export const TeamAssignment = Schema.Struct({
   title: Schema.optionalKey(TrimmedNonEmptyString),
   projectId: Schema.optionalKey(ProjectId),
   isolation: Schema.optionalKey(Schema.Literals(["shared", "worktree"])),
+  asProjectLead: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamAssignment = typeof TeamAssignment.Type;
 
@@ -91,9 +95,46 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const teamService = yield* TeamService.TeamService;
 
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
   const records = threads.getThreadRecords;
+
+  const readRoster = teamService.roster.pipe(Effect.mapError(unavailable));
+
+  /**
+   * The Team thread's Lead, or a project lead it started. The chain is read from the task
+   * rows, so a member two levels down can never assign, whatever its prompt says.
+   */
+  const resolveCaller = Effect.fn("TeamHandoffService.resolveCaller")(function* (
+    teamThreadId: string,
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (teamThreadId !== "" && thread.id === teamThreadId) return { kind: "lead" } as const;
+    const refused = failure(
+      "capability_denied",
+      "Only the Lead in the Team thread, or a project lead it started, can assign work to the team.",
+    );
+    if (
+      teamThreadId === "" ||
+      thread.lineage.relationshipToParent !== "subagent" ||
+      thread.lineage.parentThreadId !== teamThreadId
+    ) {
+      return yield* refused;
+    }
+    const leadThreadId = ThreadId.make(teamThreadId);
+    const { subagents } = yield* records(leadThreadId, ["subagents"], {
+      subagentChildThreadIds: [thread.id],
+    }).pipe(Effect.mapError(unavailable));
+    const task = subagents.find((candidate) => candidate.childThreadId === thread.id);
+    if (task?.team?.projectLead !== true || task.runId === null) return yield* refused;
+    const { runs } = yield* records(leadThreadId, ["runs"], { runIds: [task.runId] }).pipe(
+      Effect.mapError(unavailable),
+    );
+    const leadRun = runs[0];
+    if (leadRun === undefined) return yield* refused;
+    return { kind: "project-lead", leadRun } as const;
+  });
 
   const worktreeBase = Effect.fn("TeamHandoffService.worktreeBase")(function* (input: {
     readonly projectId: ProjectId;
@@ -144,15 +185,10 @@ const make = Effect.gen(function* () {
       const scope = yield* requireThreadScope(callerScope, "t3_team_assign");
       const current = yield* readSettings;
       const { team } = current;
-      if (team.threadId === "" || team.threadId !== scope.thread.threadId) {
-        return yield* failure(
-          "capability_denied",
-          "Only the Lead in the Team thread can assign work to the team.",
-        );
-      }
       const parent = yield* records(scope.thread.threadId, ["runs"], {
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
       }).pipe(Effect.mapError(unavailable));
+      const caller = yield* resolveCaller(team.threadId, parent.thread);
       const parentRun = parent.runs
         .filter(ThreadManagementService.isActiveRun)
         .toSorted((left, right) => right.ordinal - left.ordinal)[0];
@@ -167,10 +203,19 @@ const make = Effect.gen(function* () {
         );
       }
       const parentNodeId = parentRun.rootNodeId;
-      const { unattended } = yield* runProvenance(scope.thread.threadId, parentRun).pipe(
+      const provenance = yield* runProvenance(scope.thread.threadId, parentRun).pipe(
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
         Effect.mapError(unavailable),
       );
+      const leadProvenance =
+        caller.kind === "project-lead"
+          ? yield* runProvenance(ThreadId.make(team.threadId), caller.leadRun).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.mapError(unavailable),
+            )
+          : undefined;
+      const unattended = provenance.unattended || leadProvenance?.unattended === true;
+      const untrusted = provenance.untrusted || leadProvenance?.untrusted === true;
       const providers = yield* registry.getProviders;
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());
@@ -185,6 +230,34 @@ const make = Effect.gen(function* () {
               `No team member "${assignment.member}". Members: ${team.members.map((entry) => entry.id).join(", ") || "none"}.`,
             );
           }
+          if (caller.kind === "project-lead") {
+            if (assignment.asProjectLead === true) {
+              return yield* failure(
+                "capability_denied",
+                "A project lead's members cannot lead teams of their own.",
+              );
+            }
+            if (
+              assignment.projectId !== undefined &&
+              assignment.projectId !== parent.thread.projectId
+            ) {
+              return yield* failure(
+                "capability_denied",
+                "A project lead assigns work only in its own project.",
+              );
+            }
+          }
+          if (assignment.asProjectLead === true) {
+            if (assignment.projectId === undefined) {
+              return yield* failure("invalid_request", "A project lead needs a projectId.");
+            }
+            if (member.role !== "lead") {
+              return yield* failure(
+                "invalid_request",
+                `${member.label} is not a lead, so it cannot run a project team.`,
+              );
+            }
+          }
           if (unattended && !member.unattended) {
             return yield* failure(
               "capability_denied",
@@ -192,20 +265,24 @@ const make = Effect.gen(function* () {
             );
           }
           const projectId = assignment.projectId ?? parent.thread.projectId;
-          if (
-            assignment.projectId !== undefined &&
-            assignment.projectId !== parent.thread.projectId
-          ) {
-            const project = yield* projects
-              .getById(assignment.projectId)
-              .pipe(Effect.mapError(unavailable));
-            if (Option.isNone(project)) {
-              return yield* failure(
-                "invalid_request",
-                `Project ${assignment.projectId} was not found.`,
-              );
-            }
-          }
+          const project =
+            assignment.projectId === undefined || assignment.projectId === parent.thread.projectId
+              ? undefined
+              : yield* projects.getById(assignment.projectId).pipe(
+                  Effect.mapError(unavailable),
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () =>
+                        Effect.fail(
+                          failure(
+                            "invalid_request",
+                            `Project ${assignment.projectId} was not found.`,
+                          ),
+                        ),
+                      onSome: Effect.succeed,
+                    }),
+                  ),
+                );
           const selected = selectTeamTarget(
             member,
             providers.map((provider) =>
@@ -247,7 +324,14 @@ const make = Effect.gen(function* () {
                   parentWorktreePath: parent.thread.worktreePath,
                 })
               : undefined;
-          const instructions = member.instructions.trim();
+          const instructions = [
+            member.instructions.trim(),
+            assignment.asProjectLead === true
+              ? TeamService.buildProjectLeadBrief(yield* readRoster, project?.title ?? projectId)
+              : "",
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n");
           return {
             member,
             projectId,
@@ -270,9 +354,11 @@ const make = Effect.gen(function* () {
               interactionMode: parent.thread.interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               completionWake: "always" as const,
+              ...(untrusted ? { untrusted: true } : {}),
               ...(projectId === parent.thread.projectId ? {} : { projectId }),
               team: {
                 memberId: member.id,
+                ...(assignment.asProjectLead === true ? { projectLead: true as const } : {}),
                 ...(selected.fellBackFrom === undefined
                   ? {}
                   : {

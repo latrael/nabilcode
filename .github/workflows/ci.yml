@@ -1,23 +1,25 @@
 name: CI
 
+# Batches land on `staging` and one run tests them all; main fast-forwards to a green staging.
+# Run it on any branch by hand from the Actions tab.
 on:
-  pull_request:
   push:
     branches:
-      - main
+      - staging
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # Skips jobs a pull request cannot affect: a web change does not run the
   # server shards, and a server change does not run the web tests.
   # .github/scripts/ci-changes.cjs maps changed files to workspace packages and
-  # their dependents. Pushes to main still run every Linux job. Detection fails
+  # their dependents. Pushes to staging run every Linux job. Detection fails
   # open: if the diff cannot be resolved, everything runs.
   changes:
     name: Changes

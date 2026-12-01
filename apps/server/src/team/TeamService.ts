@@ -48,9 +48,8 @@ export const TeamRoster = Schema.Struct({
 });
 export type TeamRoster = typeof TeamRoster.Type;
 
-/** First-turn text for the Lead: the roster and how to hand work out. */
-function buildLeadPriming(roster: TeamRoster): string {
-  const lines = roster.members.map((member) => {
+const rosterLines = (roster: TeamRoster) =>
+  roster.members.map((member) => {
     const target =
       member.target === undefined
         ? `no model left${member.nextResetAt === undefined ? "" : ` until ${member.nextResetAt}`}`
@@ -60,12 +59,22 @@ function buildLeadPriming(roster: TeamRoster): string {
       .join(", ");
     return `- ${member.id} (${member.label}, ${member.role}): ${target}${usage === "" ? "" : `; ${usage}`}.${member.instructions === "" ? "" : ` ${member.instructions}`}`;
   });
-  return [
-    "You are the Team Lead in this thread. Hand work to members with t3_team_assign; each result wakes you when it finishes, so end your turn after assigning. t3_team_roster shows live usage.",
+
+/** First-turn text for the Lead: the roster and how to hand work out. */
+const buildLeadPriming = (roster: TeamRoster) =>
+  [
+    "You are the Team Lead in this thread. Hand work to members with t3_team_assign; each result wakes you when it finishes, so end your turn after assigning. To run a team in one project, assign the lead member there with asProjectLead; it reports back when its members finish. t3_team_roster shows live usage.",
     "Members:",
-    ...lines,
+    ...rosterLines(roster),
   ].join("\n");
-}
+
+/** What a project lead reads before its task: its project, the roster, and to report back. */
+export const buildProjectLeadBrief = (roster: TeamRoster, projectTitle: string) =>
+  [
+    `You lead the team for project "${projectTitle}". Hand parts of this task to members with t3_team_assign; they run in this project and their results wake you. End your turn after assigning. When the work is done, reply with a summary for the Team Lead.`,
+    "Members:",
+    ...rosterLines(roster),
+  ].join("\n");
 
 export class TeamService extends Context.Service<
   TeamService,

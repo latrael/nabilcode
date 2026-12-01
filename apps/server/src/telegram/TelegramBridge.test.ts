@@ -23,6 +23,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamLedger from "../team/TeamLedger.ts";
 import * as VoiceNoteTranscriber from "../speech/VoiceNoteTranscriber.ts";
 import * as TelegramApi from "./TelegramApi.ts";
 import * as TelegramBridge from "./TelegramBridge.ts";
@@ -208,6 +209,23 @@ const makeHarness = Effect.fn("test.makeHarness")(function* (options: {
           Effect.succeed((options.records?.(filter) ?? { turnItems: [] }) as never),
         dispatch: (command) =>
           Effect.sync(() => dispatched.push(command)).pipe(Effect.as({} as never)),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(TeamLedger.TeamLedger)({
+        ledger: Effect.succeed({
+          teamThreadId: THREAD,
+          needsYou: [
+            {
+              threadId: THREAD,
+              title: "Deploy?",
+              kind: "command",
+              since: "2026-09-03T10:00:00.000Z",
+            },
+          ],
+          inFlight: [],
+          recentlyDone: [],
+        } as never),
       }),
     ),
     Layer.provide(
@@ -425,6 +443,30 @@ it.effect("mirrors every Lead turn in the Team thread, and nothing from other th
       ]);
     }).pipe(Effect.provide(layer), Effect.scoped);
   }),
+);
+
+it.effect(
+  "answers /status with the team ledger in the Team thread, the thread's status elsewhere",
+  () =>
+    Effect.gen(function* () {
+      for (const teamThreadId of [THREAD as string, ""]) {
+        const { telegram, layer } = yield* makeHarness({ teamThreadId });
+        yield* Effect.gen(function* () {
+          yield* startBridge;
+          yield* Queue.offer(telegram.updates, [text(300, OWNER, "/status")]);
+          yield* telegram.waitFor((calls) => telegram.count("sendMessage")(calls) === 1);
+          assert.deepEqual(sentTexts(telegram.calls), [
+            {
+              chat_id: "7",
+              text:
+                teamThreadId === ""
+                  ? "Fix the bug\nStatus: idle"
+                  : "Team\nNeeds you (1)\n- Deploy?",
+            },
+          ]);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }
+    }),
 );
 
 it.effect("offers an approval as buttons and answers with the tapped decision", () =>
