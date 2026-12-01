@@ -597,6 +597,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provideMerge(AutonomyPolicy.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   Layer.provide(CabinetService.layer),
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(UsageAwareness.layerTurnNote),
@@ -740,8 +741,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Layer.provide(VoiceNoteTranscriber.layer.pipe(Layer.provide(layerSpeechService))),
       ),
     ),
-    // Approvals agents wait on: answered over WebSocket and as Telegram buttons, asked from /mcp.
-    Layer.provideMerge(AutonomyPolicy.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,

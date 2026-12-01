@@ -91,4 +91,34 @@ Open **Settings → Autonomy** to answer approval requests, see recent agent act
 
 During quiet hours, unattended runs can start only on free or local models you select, and proactive Telegram messages are silenced. The window uses the environment's local time. An empty model list pauses unattended starts during the window.
 
-Daily limits count unattended run starts by provider and team role and reset at local midnight. T3 checks the limits again when a run starts. The provider's own controls still govern commands and tools it runs directly.
+Daily limits count unattended run starts by provider and team role and reset at local midnight. T3 checks the limits again when a run starts.
+
+### Shell approvals
+
+In **Settings → Autonomy → Shell approvals**, each switch controls whether T3 asks before a matching shell command in a Full Access turn. The switches start enabled and apply to the Team Lead, delegated runs, and other Full Access threads on that environment. Start a new turn after turning them on. T3 holds the command until you answer in the app or on Telegram, and Allow applies to that one command. A denied command, or one T3 fails to check, does not run.
+
+| Switch                             | What T3 checks                                                                                                                                                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Push to the default branch         | `git push` that updates the remote's default branch, including a bare `git push` or `git push origin HEAD` from that branch. Without a recorded default, `main` and `master` count. T3 also asks when it cannot tell where a push goes, such as `--all` or a branch name in a variable. |
+| Merge a pull request               | `gh pr merge`.                                                                                                                                                                                                                                                                          |
+| Force push                         | `-f`, `--force`, `--force-with-lease`, `+` refspecs, and `--mirror`.                                                                                                                                                                                                                    |
+| Force-delete outside the workspace | `rm` with both recursive and force flags when a path is outside the thread's workspace (its worktree, if any) or T3 cannot resolve it there.                                                                                                                                            |
+| Send email or messages             | `sendmail`, `msmtp`, `gog gmail send`, and `gws gmail users messages send`, whoever the recipient is.                                                                                                                                                                                   |
+
+What each provider enforces:
+
+- **Claude Code** checks every Bash and Monitor command through a hook that runs even in bypass-permissions mode, and tells Claude why a command was denied. A Claude Code release too old to block on a failed hook refuses to start the session and asks you to update.
+- **Codex** has no way for T3 to see a command before it runs in Full Access, unless one of your Codex rules prompts for it. With a switch on, T3 lets those prompts through and answers them: it asks you when the command matches a switch and allows it otherwise. To cover the switches, add rules like these to `~/.codex/rules/default.rules` (see the [Codex rules guide](https://developers.openai.com/codex/rules)):
+
+  ```python
+  prefix_rule(pattern = ["git", "push"], decision = "prompt")
+  prefix_rule(pattern = ["gh", "pr", "merge"], decision = "prompt")
+  prefix_rule(pattern = ["rm", ["-rf", "-fr"]], decision = "prompt")
+  prefix_rule(pattern = [["sendmail", "msmtp"]], decision = "prompt")
+  ```
+
+  Without a matching rule, Codex runs these commands directly. If the thread sets its own approval policy, rule prompts that match no switch come to you as usual.
+
+- **ACP agents** are checked when they ask T3's permission before running a command, or run it through T3's terminal (Devin, from the ACP Registry). A denied request is rejected without a reason. In Full Access, Grok and Kiro run commands without asking, so T3 does not see them.
+
+Shell approvals match recognized commands at these entry points. Scripts, aliases, `xargs`, API calls, and other tools can still take the same actions in Full Access. Use the provider's sandbox or an isolated environment when a process must not be able to do something.

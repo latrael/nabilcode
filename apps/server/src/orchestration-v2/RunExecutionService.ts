@@ -32,12 +32,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as AutonomyPolicy from "../autonomy/AutonomyPolicy.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -713,6 +715,9 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const autonomy = Option.getOrUndefined(
+      yield* Effect.serviceOption(AutonomyPolicy.AutonomyPolicy),
+    );
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -2187,6 +2192,13 @@ export const layer: Layer.Layer<
               yield* teamLedgerTurnNote.read(input.run.threadId),
             ].filter((note) => note !== undefined);
         const usageNote = turnNotes.length === 0 ? undefined : turnNotes.join("\n\n");
+        const guardShell =
+          autonomy !== undefined &&
+          input.runtimePolicy.runtimeMode === "full-access" &&
+          (yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => Object.values(settings.autonomy.shellApprovals).some(Boolean)),
+            Effect.orElseSucceed(() => true),
+          ));
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2209,6 +2221,21 @@ export const layer: Layer.Layer<
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),
           ...(usageNote === undefined ? {} : { usageNote }),
+          ...(!guardShell
+            ? {}
+            : {
+                approveShellCommand: ((command) =>
+                  autonomy.approveShellCommand(
+                    {
+                      threadId: input.run.threadId,
+                      runId: input.run.id,
+                      attemptId: input.attemptId,
+                      instanceId: input.modelSelection.instanceId,
+                      workspace: input.runtimePolicy.cwd,
+                    },
+                    command,
+                  )) satisfies ProviderAdapter.ProviderShellApproval,
+              }),
         };
         // Check after the context read: ingestion can settle the run while
         // it awaits. A failed ownership read fails the start below.

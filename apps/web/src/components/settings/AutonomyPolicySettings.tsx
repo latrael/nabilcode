@@ -30,13 +30,21 @@ const QUIET_TIME_FIELDS = [
 const PROVIDER_CAPS_PATH = "autonomy.dailyProviderRunCaps";
 const ROLE_CAPS_PATH = "autonomy.dailyRoleRunCaps";
 
+const SHELL_APPROVALS = [
+  { key: "pushDefaultBranch", label: "Push to the default branch" },
+  { key: "mergePullRequest", label: "Merge a pull request" },
+  { key: "forcePush", label: "Force push" },
+  { key: "deleteOutsideWorkspace", label: "Force-delete outside the workspace" },
+  { key: "sendMessage", label: "Send email or messages" },
+] as const;
+
 export function AutonomyPolicySettings({
   environmentId,
 }: {
   readonly environmentId: EnvironmentId;
 }) {
   const settings = useEnvironmentSettings(environmentId);
-  const { quietHours, quietHoursModels } = settings.autonomy;
+  const { quietHours, quietHoursModels, shellApprovals } = settings.autonomy;
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -74,6 +82,25 @@ export function AutonomyPolicySettings({
 
   return (
     <>
+      <SettingsSection {...searchableSetting("autonomy-shell-approvals")}>
+        {SHELL_APPROVALS.map(({ key, label }) => (
+          <SettingsRow
+            key={key}
+            serverScoped
+            title={label}
+            managedPaths={[`autonomy.shellApprovals.${key}`]}
+            control={
+              <Switch
+                aria-label={label}
+                checked={shellApprovals[key]}
+                onCheckedChange={(enabled) =>
+                  updateSettings({ autonomy: { shellApprovals: { [key]: enabled } } })
+                }
+              />
+            }
+          />
+        ))}
+      </SettingsSection>
       <SettingsSection title="Quiet hours">
         <SettingsRow
           serverScoped

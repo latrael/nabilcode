@@ -541,6 +541,18 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly forceNewNativeThread?: boolean;
 }
 
+type ProviderShellCommand =
+  | { readonly source: string; readonly cwd: string | null }
+  | {
+      readonly executable: string;
+      readonly args: ReadonlyArray<string>;
+      readonly cwd: string | null;
+    };
+
+export type ProviderShellApproval = (
+  command: ProviderShellCommand,
+) => Effect.Effect<"unmatched" | "approved", { readonly denied: string }>;
+
 export interface ProviderAdapterV2TurnInput {
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
@@ -561,6 +573,7 @@ export interface ProviderAdapterV2TurnInput {
   readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
   /** One line on this agent's own usage limits, sent apart from the user's words. */
   readonly usageNote?: string;
+  readonly approveShellCommand?: ProviderShellApproval;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

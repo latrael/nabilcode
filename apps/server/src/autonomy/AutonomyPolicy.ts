@@ -6,27 +6,34 @@ import {
   type AutonomyQuietHours,
   type AutonomyResolvedBy,
   type AutonomySnapshot,
+  type RunAttemptId,
   type RunId,
   type ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { ProviderShellApproval } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { activeRun, runProvenance } from "./runProvenance.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { activeRun, runProvenanceWith } from "./runProvenance.ts";
+import { shellActions } from "./shellActions.ts";
 
 /** Under the 65-minute budget T3 gives its own MCP tools, so the caller hears the answer. */
 const APPROVAL_TIMEOUT = Duration.minutes(60);
@@ -43,9 +50,22 @@ export interface GatedAction {
   readonly threadId: ThreadId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerSessionId?: string;
+  readonly runId?: RunId;
+  readonly attemptId?: RunAttemptId;
 }
 
-type Caller = Pick<GatedAction, "threadId" | "providerInstanceId" | "providerSessionId">;
+type Caller = Pick<
+  GatedAction,
+  "threadId" | "providerInstanceId" | "providerSessionId" | "runId" | "attemptId"
+>;
+
+interface ShellCaller {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly attemptId: RunAttemptId;
+  readonly instanceId: ProviderInstanceId;
+  readonly workspace: string | null;
+}
 
 interface ActionTrace {
   readonly threadId: ThreadId | null;
@@ -115,6 +135,10 @@ export class AutonomyPolicy extends Context.Service<
     readonly requireApproval: (
       action: GatedAction,
     ) => Effect.Effect<void, AutonomyApprovalDenied | AutonomyCallerInactive | AutonomyAuditError>;
+    readonly approveShellCommand: (
+      caller: ShellCaller,
+      command: Parameters<ProviderShellApproval>[0],
+    ) => ReturnType<ProviderShellApproval>;
     /** Answers a pending approval once; false when it was already answered or has expired. */
     readonly respond: (input: {
       readonly id: string;
@@ -140,7 +164,10 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
   const sessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
-  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const { getThreadRecords } = yield* ProjectionStore.ProjectionStoreV2;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.sliding<void>(1);
   const openedHub = yield* PubSub.unbounded<AutonomyAuditEntry>();
@@ -199,18 +226,19 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  const currentRun = Effect.fn("AutonomyPolicy.currentRun")(
-    function* (caller: Caller) {
-      if (caller.threadId === null) return undefined;
-      if (caller.providerSessionId !== undefined) {
-        if (Option.isNone(sessions)) return undefined;
-        const session = yield* sessions.value.read(caller.threadId);
-        if (session?.providerSessionId !== caller.providerSessionId) return undefined;
-      }
-      return yield* activeRun(caller.threadId, caller.providerInstanceId);
-    },
-    Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-  );
+  const currentRun = Effect.fn("AutonomyPolicy.currentRun")(function* (caller: Caller) {
+    if (caller.threadId === null) return undefined;
+    if (caller.providerSessionId !== undefined) {
+      if (Option.isNone(sessions)) return undefined;
+      const session = yield* sessions.value.read(caller.threadId);
+      if (session?.providerSessionId !== caller.providerSessionId) return undefined;
+    }
+    const run = yield* activeRun(getThreadRecords, caller.threadId, caller.providerInstanceId);
+    if (caller.runId !== undefined && run?.id !== caller.runId) return undefined;
+    if (caller.attemptId !== undefined && run?.activeAttemptId !== caller.attemptId)
+      return undefined;
+    return run;
+  });
 
   const trace: AutonomyPolicy["Service"]["trace"] = Effect.fn("AutonomyPolicy.trace")(
     function* (caller) {
@@ -219,10 +247,9 @@ const make = Effect.gen(function* () {
       if (threadId === null || run === undefined) {
         return { threadId, runId: null, untrusted: true, unattended: true };
       }
-      const provenance = yield* runProvenance(threadId, run);
+      const provenance = yield* runProvenanceWith(getThreadRecords, threadId, run);
       return { threadId, runId: run.id, ...provenance };
     },
-    Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.mapError(auditError("read")),
   );
 
@@ -278,6 +305,44 @@ const make = Effect.gen(function* () {
       if (current?.id !== traced.runId) return yield* new AutonomyCallerInactive();
     }
   });
+
+  const approveShellCommand: AutonomyPolicy["Service"]["approveShellCommand"] = Effect.fn(
+    "AutonomyPolicy.approveShellCommand",
+  )(
+    function* (
+      caller,
+      command,
+    ): Effect.fn.Return<"unmatched" | "approved", { readonly denied: string }> {
+      const policy = yield* settings.getSettings.pipe(
+        Effect.mapError(() => ({ denied: "T3 could not read its shell approval settings." })),
+      );
+      const actions = yield* shellActions({
+        command,
+        workspace: caller.workspace,
+        settings: policy.autonomy.shellApprovals,
+        path,
+        fileSystem,
+        git,
+      });
+      for (const action of actions) {
+        yield* requireApproval({
+          ...action,
+          threadId: caller.threadId,
+          providerInstanceId: caller.instanceId,
+          runId: caller.runId,
+          attemptId: caller.attemptId,
+        }).pipe(Effect.mapError((error) => ({ denied: error.message })));
+      }
+      return actions.length === 0 ? "unmatched" : "approved";
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause) && Cause.hasDies(cause),
+          () => Effect.fail({ denied: "T3 could not check this shell command for approval." }),
+        ),
+      ),
+  );
 
   const respond: AutonomyPolicy["Service"]["respond"] = Effect.fn("AutonomyPolicy.respond")(
     function* (input) {
@@ -371,6 +436,7 @@ const make = Effect.gen(function* () {
 
   return AutonomyPolicy.of({
     requireApproval,
+    approveShellCommand,
     respond,
     trace,
     recordToolAction,
