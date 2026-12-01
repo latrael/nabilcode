@@ -153,7 +153,13 @@ export type TeamTargetSelection =
       /** The member's first choice, when a later chain entry was picked instead. */
       readonly fellBackFrom?: TeamTarget;
     }
-  | { readonly type: "linked"; readonly label: string }
+  | {
+      /** A target on a reachable linked environment, which reports no usage here. */
+      readonly type: "linked";
+      readonly selection: TeamTarget & { readonly environmentId: EnvironmentId };
+      readonly label: string;
+      readonly fellBackFrom?: TeamTarget;
+    }
   | { readonly type: "unavailable"; readonly nextResetAt?: string };
 
 /**
@@ -172,14 +178,19 @@ export function selectTeamTarget(
   },
 ): TeamTargetSelection {
   let nextResetAt: number | null = null;
-  let linkedEnvironment: string | undefined;
   for (const [index, selection] of member.chain.entries()) {
     const { environmentId } = selection;
-    if (environmentId !== undefined && environmentId !== options.environmentId) {
-      linkedEnvironment ??= options.reachableEnvironments?.get(environmentId);
-      continue;
-    }
     if (options.eligible?.(selection) === false) continue;
+    if (environmentId !== undefined && environmentId !== options.environmentId) {
+      const label = options.reachableEnvironments?.get(environmentId);
+      if (label === undefined) continue;
+      return {
+        type: "linked",
+        selection: { ...selection, environmentId },
+        label,
+        ...(index > 0 ? { fellBackFrom: member.chain[0] } : {}),
+      };
+    }
     const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
     if (!isProviderSelectable(provider)) continue;
     if (hasUsageLeft(provider, selection.model, now, options.thresholdPercent)) {
@@ -199,7 +210,6 @@ export function selectTeamTarget(
         nextResetAt = resetsAt;
     }
   }
-  if (linkedEnvironment !== undefined) return { type: "linked", label: linkedEnvironment };
   return {
     type: "unavailable",
     ...(nextResetAt === null

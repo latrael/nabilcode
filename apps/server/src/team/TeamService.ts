@@ -34,6 +34,8 @@ export const TeamRosterMember = Schema.Struct({
     Schema.Struct({
       instanceId: ProviderInstanceId,
       model: Schema.String,
+      /** Set for a target on a linked environment, named by `linkedEnvironment`. */
+      environmentId: Schema.optionalKey(EnvironmentId),
       /** Set when an earlier chain entry was skipped. */
       fellBackFrom: Schema.optionalKey(
         Schema.Struct({
@@ -48,6 +50,7 @@ export const TeamRosterMember = Schema.Struct({
   handoff: Schema.optionalKey(Schema.String),
   /** When every target is out, the earliest known reset. */
   nextResetAt: Schema.optionalKey(Schema.String),
+  /** The linked environment's name when the target runs there. */
   linkedEnvironment: Schema.optionalKey(Schema.String),
   /** Usage windows of the target's account that limit its model; empty means unknown. */
   windows: UsageAwareness.ProviderInstanceUsage.fields.windows,
@@ -66,11 +69,9 @@ const rosterLines = (roster: TeamRoster) =>
       return `- ${member.id} (${member.label}, external): ${member.handoff}.${member.instructions === "" ? "" : ` ${member.instructions}`}`;
     }
     const target =
-      member.linkedEnvironment !== undefined
-        ? `Team handoffs to ${member.linkedEnvironment} are not yet supported`
-        : member.target === undefined
-          ? `no model left${member.nextResetAt === undefined ? "" : ` until ${member.nextResetAt}`}`
-          : `${member.target.instanceId} ${member.target.model}${member.target.fellBackFrom === undefined ? "" : ` (fallback)`}`;
+      member.target === undefined
+        ? `no model left${member.nextResetAt === undefined ? "" : ` until ${member.nextResetAt}`}`
+        : `${member.target.instanceId} ${member.target.model}${member.linkedEnvironment === undefined ? "" : ` on ${member.linkedEnvironment}`}${member.target.fellBackFrom === undefined ? "" : ` (fallback)`}`;
     const usage = member.windows
       .map((window) => `${window.label} ${window.usedPercent}%`)
       .join(", ");
@@ -180,7 +181,7 @@ const make = Effect.gen(function* () {
         ...locationOptions,
       });
       // With no target the first choice's windows show why.
-      const shown = selected.type === "selected" ? selected.selection : first;
+      const shown = selected.type === "unavailable" ? first : selected.selection;
       const instance = instances.find((entry) => entry.instanceId === shown.instanceId);
       const windows =
         (shown.environmentId !== undefined &&
@@ -196,11 +197,15 @@ const make = Effect.gen(function* () {
         role: member.role,
         unattended: member.unattended,
         instructions,
-        ...(selected.type === "selected"
+        ...(selected.type !== "unavailable"
           ? {
+              ...(selected.type === "linked" ? { linkedEnvironment: selected.label } : {}),
               target: {
                 instanceId: selected.selection.instanceId,
                 model: selected.selection.model,
+                ...(selected.type === "linked"
+                  ? { environmentId: selected.selection.environmentId }
+                  : {}),
                 ...(selected.fellBackFrom === undefined
                   ? {}
                   : {
@@ -214,11 +219,9 @@ const make = Effect.gen(function* () {
                     }),
               },
             }
-          : selected.type === "linked"
-            ? { linkedEnvironment: selected.label }
-            : selected.nextResetAt === undefined
-              ? {}
-              : { nextResetAt: selected.nextResetAt }),
+          : selected.nextResetAt === undefined
+            ? {}
+            : { nextResetAt: selected.nextResetAt }),
         windows,
       };
     });

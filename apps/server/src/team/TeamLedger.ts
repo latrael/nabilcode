@@ -56,7 +56,11 @@ const age = (startedAt: string | null, now: number) => {
 export function formatLedgerNote(ledger: TeamLedgerSnapshot, now: number): string | undefined {
   if (isEmpty(ledger)) return undefined;
   const items = ledger.inFlight.slice(0, NOTE_IN_FLIGHT_ITEMS).map((task) => {
-    const detail = [task.model, age(task.startedAt, now)].filter((part) => part !== null);
+    const detail = [
+      task.model,
+      task.environment === undefined ? null : `on ${task.environment}`,
+      age(task.startedAt, now),
+    ].filter((part) => part !== null);
     return `- ${task.memberId}: ${oneLine(task.title, TITLE_LENGTH)} (${detail.join(", ")})`;
   });
   const more = ledger.inFlight.length - items.length;
@@ -97,7 +101,7 @@ export function formatLedgerStatus(ledger: TeamLedgerSnapshot, now: number): str
       ledger.inFlight.length,
       ledger.inFlight.map(
         (task) =>
-          `- ${task.memberLabel}: ${oneLine(task.title, TITLE_LENGTH)} (${age(task.startedAt, now)})`,
+          `- ${task.memberLabel}${task.environment === undefined ? "" : ` on ${task.environment}`}: ${oneLine(task.title, TITLE_LENGTH)} (${age(task.startedAt, now)})`,
       ),
     ),
     ...section(
@@ -178,6 +182,9 @@ const make = Effect.gen(function* () {
             title: oneLine(subagent.title ?? subagent.prompt, 120) || "Task",
             memberId: subagent.team.memberId,
             memberLabel: labels.get(subagent.team.memberId) ?? subagent.team.memberId,
+            ...(subagent.remoteChild === undefined
+              ? {}
+              : { environment: subagent.remoteChild.label }),
             projectId: subagent.projectId ?? shell.projectId,
           };
           if (

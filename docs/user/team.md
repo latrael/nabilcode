@@ -58,16 +58,21 @@ Only the Lead in the Team thread can assign work. To talk to a member yourself, 
 
 ## Run local models on another computer
 
-You can run a Team on the computer that hosts your models and open its Team thread from your usual computer.
+A member's list can include models on another computer you have linked, such as a PC that runs local models. The Team stays on your usual computer, and work assigned to that member runs on the other one.
 
 1. Install [Ollama](https://ollama.com/download) on the computer that will run the models. Start Ollama and download a local model, for example `ollama pull qwen3:8b`. With LM Studio, download a model and start its local server.
 2. Install [OpenCode](https://opencode.ai/docs/) on that computer. Open `/models` in OpenCode and confirm your Ollama or LM Studio model appears. See [OpenCode's local model setup](https://opencode.ai/docs/models/#local) for custom ports and model discovery.
 3. Run a T3 Code server on that computer. In its **Settings → Providers**, [add OpenCode from the ACP Registry](./providers-acp.md#add-an-agent). To use your installed executable, set **Executable override**. Confirm that the model appears in the T3 Code model picker.
-4. [Connect the client to that computer and link the two environments](./remote-access.md#link-another-environment). On the computer hosting OpenCode, open **Settings → Team**. Add or edit the **Runner**, put its local OpenCode model first, and add a free cloud model you have access to below it. Enable **Unattended** for background assignments.
+4. [Connect the client to that computer and link the two environments](./remote-access.md#link-another-environment), with an access level other than read-only. The same project needs to exist on both computers, cloned from the same repository.
+5. On your usual computer, open **Settings → Team**. Connect the client to the linked environment to load its model list, then edit the **Runner**: add a model row, choose the linked environment, and pick its local model. **Add suggested team** can also pick up its local models. Put a free cloud model you have access to below it, and enable **Unattended** for background assignments.
 
-You can also save a linked environment's model in a roster on your usual computer. Connect the client to that environment to load its model list. **Add suggested team** can pick up its local models, or you can add a model row, choose the linked environment, and pick its model. Team assignments currently use the next available model on the roster's environment. If the linked row is reachable and no local fallback is available, the Team reports that linked handoffs are pending.
+When the Lead assigns work to that member, the task starts in the project on the other computer and its card in the Team thread says where it runs. The result comes back to the Lead like any other member's. The ledger, the dashboard and Telegram's `/status` name the computer for those tasks. Usage limits on the other computer are not known here, so its models are not held back by the reserve.
 
-Direct linked delegation with `delegate_task` already works. Team handoffs still need to record the destination before launching work so a retry after a dropped connection can recover the original task without starting a duplicate on a cloud fallback.
+Work there runs in that project's checkout, so the Lead cannot ask for a separate worktree, and a project lead always runs on your usual computer. A member's task there can be cancelled or reassigned from the Team thread; to follow up on a finished one, use its thread on that computer.
+
+That computer treats work the Team hands it as unattended and from an untrusted source, so its autonomy settings, such as quiet hours and daily limits, apply. If it runs an older T3 Code version that cannot do that, the Team does not send it work that started on its own or from untrusted input.
+
+If the other computer is asleep or offline when the work is assigned, the Team uses the next model in the member's list instead. Once a task is handed to that computer, retrying the same request never starts it again elsewhere. If that computer refuses to start the task, the Lead sees why and can assign it again.
 
 ## Who's doing what
 

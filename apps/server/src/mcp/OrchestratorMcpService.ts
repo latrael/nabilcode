@@ -2018,11 +2018,14 @@ const make = Effect.gen(function* () {
     return {
       taskId: task.id,
       childThreadId: null,
-      ...(task.remoteChild === undefined
+      ...(task.remoteChild?.threadId === undefined
         ? {}
         : {
-            remoteChild: task.remoteChild,
-            link: formatThreadLink(task.remoteChild, task.remoteChild.title),
+            remoteChild: { ...task.remoteChild, threadId: task.remoteChild.threadId },
+            link: formatThreadLink(
+              { ...task.remoteChild, threadId: task.remoteChild.threadId },
+              task.remoteChild.title,
+            ),
           }),
       childRunId: null,
       childNodeId: task.id,
@@ -2645,6 +2648,7 @@ const make = Effect.gen(function* () {
           incrementalThreadRead: true,
           scheduledTasks: true,
           maxBatchThreads: 20,
+          linkLaunchesGuarded: true,
         },
       };
     }),

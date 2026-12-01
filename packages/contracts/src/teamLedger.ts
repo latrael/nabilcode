@@ -22,6 +22,8 @@ export const TeamLedgerInFlight = Schema.Struct({
   title: Schema.String,
   memberId: Schema.String,
   memberLabel: Schema.String,
+  /** The linked environment the task runs on; absent for one here. */
+  environment: Schema.optionalKey(Schema.String),
   model: Schema.NullOr(Schema.String),
   projectId: Schema.NullOr(ProjectId),
   startedAt: Schema.NullOr(IsoDateTime),
@@ -35,6 +37,7 @@ export const TeamLedgerDone = Schema.Struct({
   title: Schema.String,
   memberId: Schema.String,
   memberLabel: Schema.String,
+  environment: Schema.optionalKey(Schema.String),
   projectId: Schema.NullOr(ProjectId),
   outcome: TeamLedgerOutcome,
   finishedAt: IsoDateTime,

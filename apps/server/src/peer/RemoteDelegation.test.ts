@@ -21,6 +21,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2524,6 +2525,134 @@ it.effect("a local task runs in this thread's project", () =>
       });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain("invalid_request");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const handoffInput: RemoteDelegation.RemoteHandoffInput = {
+  commandId: CommandId.make("command:mcp:provider-session%3Alaptop-parent:team-assign:plan:0"),
+  parentRunId,
+  parentNodeId: parentRootNode,
+  projectId: ProjectId.make("project:laptop"),
+  task: "Run the full suite on the box.",
+  environmentId: box.environmentId,
+  label: "Box",
+  modelSelection,
+  team: { memberId: "runner", role: "runner", unattended: true },
+};
+const handoffScope = parentScope as McpInvocationContext.McpThreadInvocationScope;
+
+const laptopWithBox = (thread: BoxThread, access: "full-access" | "read-only" = "full-access") =>
+  Effect.gen(function* () {
+    const b = yield* serveBox(thread);
+    const offers = yield* SubscriptionRef.make<
+      ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+    >([]);
+    const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+    const a = yield* makeLaptop(database, offers);
+    yield* linkTo(a.links, b, access);
+    yield* seedParent(a);
+    return a;
+  });
+
+it.effect("a Team handoff records its destination before the box launches it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const a = yield* laptopWithBox(thread);
+      const launches = yield* Ref.make(0);
+      const atLaunch = yield* Ref.make<unknown>(undefined);
+      yield* Ref.set(
+        thread.afterLaunch,
+        a.projections.getThreadRecords(parentThreadId, ["subagents"]).pipe(
+          Effect.flatMap(({ subagents }) => Ref.set(atLaunch, subagents)),
+          Effect.andThen(Ref.update(launches, (count) => count + 1)),
+          Effect.orDie,
+        ),
+      );
+
+      const task = yield* a.remote.handoff(handoffScope, handoffInput);
+      const recorded = (yield* Ref.get(atLaunch)) as ReadonlyArray<Record<string, unknown>>;
+      expect(recorded).toEqual([
+        expect.objectContaining({
+          id: task.id,
+          status: "pending",
+          remoteChild: { environmentId: box.environmentId, label: "Box", title: "Laptop parent" },
+          team: handoffInput.team,
+        }),
+      ]);
+      expect(task).toMatchObject({
+        status: "running",
+        remoteChild: { threadId: yield* Ref.get(thread.launched), runId: boxRunId },
+      });
+
+      // A retry with the same command resumes that task: no second launch, no second record.
+      const retried = yield* a.remote.handoff(handoffScope, handoffInput);
+      expect(retried.id).toBe(task.id);
+      expect(yield* Ref.get(launches)).toBe(1);
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+
+      yield* Ref.set(thread.reply, "Suite green on the box.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, task.id)).toMatchObject({
+        status: "completed",
+        result: "Suite green on the box.",
+        team: handoffInput.team,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a Team handoff the box refuses fails with the reason, and a retry does not relaunch",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        // A read-only link refuses launches there.
+        const a = yield* laptopWithBox(thread, "read-only");
+
+        const task = yield* a.remote.handoff(handoffScope, handoffInput);
+        expect(task.status).toBe("failed");
+        expect(task.result).toContain("Box did not start the task:");
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        const retried = yield* a.remote.handoff(handoffScope, handoffInput);
+        expect(retried).toMatchObject({ id: task.id, status: "failed", result: task.result });
+        expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
+          1,
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a Team handoff whose launch was never confirmed fails when the laptop starts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const a = yield* laptopWithBox(thread);
+      // Recorded, then the laptop went down before the box answered.
+      yield* a.threads.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: handoffInput.commandId,
+        parentThreadId,
+        parentRunId,
+        parentNodeId: parentRootNode,
+        task: handoffInput.task,
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild: { environmentId: box.environmentId, label: "Box" },
+        team: handoffInput.team,
+      });
+      yield* a.remote.start();
+      const task = yield* taskResult(a, IdAllocator.derive.delegatedTaskNode(handoffInput));
+      expect(task).toMatchObject({
+        status: "failed",
+        remoteChild: { stoppedThere: true },
+      });
+      expect(task?.result).toContain("interrupted before it confirmed the launch");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

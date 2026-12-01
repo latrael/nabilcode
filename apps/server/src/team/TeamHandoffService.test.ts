@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -15,6 +16,7 @@ import {
   type TeamMember,
   ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,6 +31,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as RunAdmission from "../autonomy/RunAdmission.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -138,9 +141,17 @@ const harness = (options: {
   readonly codexDisabledInMemberProject?: boolean;
   readonly pcStatus?: "reachable" | "unreachable" | "expired";
   readonly pcOnly?: boolean;
+  /** The PC refuses to start a handoff. */
+  readonly pcRefuses?: boolean;
+  /** The PC runs a version that cannot keep linked work marked untrusted and unattended. */
+  readonly pcUnguarded?: boolean;
   readonly taskProjectId?: ProjectId;
 }) => {
+  const state = { pcStatus: options.pcStatus };
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  const handoffs: Array<RemoteDelegation.RemoteHandoffInput> = [];
+  // Handoffs the Team recorded, by task id, as a retry reads them back.
+  const handedOff = new Map<NodeId, Record<string, unknown>>();
   const calls: Array<string> = [];
   const followUps: Array<unknown> = [];
   const thread = (
@@ -292,38 +303,62 @@ const harness = (options: {
             provider("antigravity"),
           ]),
         }),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({
+          guardsLaunches: () => Effect.succeed(options.pcUnguarded !== true),
+          handoff: (_scope, input) =>
+            Effect.sync(() => {
+              handoffs.push(input);
+              const id = IdAllocator.derive.delegatedTaskNode(input);
+              const task = handedOff.get(id) ?? {
+                id,
+                providerInstanceId: input.modelSelection.instanceId,
+                modelSelection: input.modelSelection,
+                model: input.modelSelection.model,
+                prompt: input.task,
+                remoteChild: { environmentId: input.environmentId, label: input.label },
+                team: input.team,
+                status: options.pcRefuses === true ? "failed" : "running",
+                result: options.pcRefuses === true ? "PC did not start the task: offline." : null,
+              };
+              handedOff.set(id, task);
+              return task as never;
+            }),
+        }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: (threadId, _fields, filter) =>
             Effect.succeed(
-              (filter?.subagentReassignedFrom !== undefined
-                ? {
-                    subagents: dispatched.flatMap((command) =>
-                      command.type === "delegated_task.request" &&
-                      command.parentThreadId === threadId &&
-                      command.team?.reassignedFrom === filter.subagentReassignedFrom
-                        ? [
-                            {
-                              id: NodeId.make(`task:${command.commandId}`),
-                              childThreadId: ThreadId.make(`child:${command.commandId}`),
-                              team: command.team,
-                              providerInstanceId: command.modelSelection.instanceId,
-                              modelSelection: command.modelSelection,
-                            },
-                          ]
-                        : [],
-                    ),
-                  }
-                : (records.get(threadId) ??
-                  thread(
-                    threadId,
-                    leadProjectId,
-                    null,
-                    RunId.make("run:other"),
-                    MessageId.make("message:other"),
-                    { creationSource: "web" },
-                  ))) as never,
+              (filter?.subagentIds !== undefined
+                ? { subagents: filter.subagentIds.flatMap((id) => handedOff.get(id) ?? []) }
+                : filter?.subagentReassignedFrom !== undefined
+                  ? {
+                      subagents: dispatched.flatMap((command) =>
+                        command.type === "delegated_task.request" &&
+                        command.parentThreadId === threadId &&
+                        command.team?.reassignedFrom === filter.subagentReassignedFrom
+                          ? [
+                              {
+                                id: NodeId.make(`task:${command.commandId}`),
+                                childThreadId: ThreadId.make(`child:${command.commandId}`),
+                                team: command.team,
+                                providerInstanceId: command.modelSelection.instanceId,
+                                modelSelection: command.modelSelection,
+                              },
+                            ]
+                          : [],
+                      ),
+                    }
+                  : (records.get(threadId) ??
+                    thread(
+                      threadId,
+                      leadProjectId,
+                      null,
+                      RunId.make("run:other"),
+                      MessageId.make("message:other"),
+                      { creationSource: "web" },
+                    ))) as never,
             ),
-          hasReceipt: () => Effect.succeed(false),
+          hasReceipt: (commandId) =>
+            Effect.succeed(handedOff.has(IdAllocator.derive.delegatedTaskNode({ commandId }))),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command);
@@ -408,8 +443,8 @@ const harness = (options: {
         }),
         Layer.mock(PeerLinks.PeerLinks)({
           enabled: Effect.succeed(options.pcStatus !== undefined),
-          list: Effect.succeed(
-            options.pcStatus === undefined
+          list: Effect.sync(() =>
+            state.pcStatus === undefined
               ? []
               : [
                   {
@@ -421,7 +456,7 @@ const harness = (options: {
                     expiresAt: DateTime.makeUnsafe("2026-10-03T11:00:00.000Z"),
                     lastReachedAt: null,
                     lastError: null,
-                    status: options.pcStatus,
+                    status: state.pcStatus,
                   },
                 ],
           ),
@@ -429,7 +464,7 @@ const harness = (options: {
       ),
     ),
   );
-  return { calls, dispatched, followUps, layer };
+  return { calls, dispatched, followUps, handoffs, layer, state };
 };
 
 const requests = (commands: ReadonlyArray<OrchestrationV2ServerCommand>) =>
@@ -520,12 +555,12 @@ describe("TeamHandoffService.assign", () => {
     }),
   );
 
-  it.effect.each(["unreachable", "expired", "reachable"] as const)(
+  it.effect.each(["unreachable", "expired"] as const)(
     "falls back to the first usable model here with a %s linked PC",
     (pcStatus) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse("2026-09-03T12:00:00.000Z"));
-        const { dispatched, layer } = harness({ pcStatus, codexUsedPercent: 90 });
+        const { dispatched, handoffs, layer } = harness({ pcStatus, codexUsedPercent: 90 });
         yield* Effect.gen(function* () {
           const service = yield* TeamHandoffService.TeamHandoffService;
           const result = yield* service.assign(scope(), {
@@ -538,25 +573,96 @@ describe("TeamHandoffService.assign", () => {
             environmentId: pc,
           });
           assert.deepEqual(requests(dispatched)[0]?.team?.fallbackFrom, pcTarget);
+          assert.isEmpty(handoffs);
         }).pipe(Effect.provide(layer));
       }),
   );
 
-  it.effect("explains the linked handoff gap before starting any assignment", () =>
+  it.effect("hands work to a reachable linked PC, and a retry resumes it after the PC drops", () =>
     Effect.gen(function* () {
-      const { dispatched, layer } = harness({ pcStatus: "reachable", pcOnly: true });
+      const { dispatched, handoffs, layer, state } = harness({ pcStatus: "reachable" });
       yield* Effect.gen(function* () {
         const service = yield* TeamHandoffService.TeamHandoffService;
-        const refused = yield* Effect.flip(
-          service.assign(scope(), {
-            assignments: [
-              { member: "research", task: "Inspect the logs." },
-              { member: "builder", task: "Run the checks." },
-            ],
-          }),
-        );
-        assert.equal(refused.code, "provider_unavailable");
-        assert.include(refused.message, 'Team handoffs to linked environment "PC"');
+        const input = {
+          assignments: [{ member: "builder", task: "Run the checks." }],
+          clientRequestId: "checks-1",
+        } as const;
+        const first = yield* service.assign(scope(), input);
+        assert.deepInclude(first.tasks[0], {
+          member: "builder",
+          childThreadId: null,
+          providerInstanceId: pcTarget.instanceId,
+          model: pcTarget.model,
+          environmentId: pc,
+        });
+        assert.notProperty(first.tasks[0], "error");
+        assert.deepInclude(handoffs[0], {
+          commandId: CommandId.make("command:mcp:provider-session%3Alead:team-assign:checks-1:0"),
+          environmentId: pc,
+          label: "PC",
+          projectId: leadProjectId,
+          modelSelection: target("opencode", "ollama/qwen3:8b"),
+          task: "Write the code and run the tests.\n\nRun the checks.",
+          team: {
+            memberId: "builder",
+            role: "builder",
+            assignmentOffset: "Write the code and run the tests.\n\n".length,
+          },
+        });
+
+        // The PC drops before the Lead retries: the retry keeps the recorded destination.
+        state.pcStatus = "unreachable";
+        const retry = yield* service.assign(scope(), input);
+        assert.deepEqual(retry, first);
+        assert.deepEqual(handoffs[1], handoffs[0]);
+        assert.isEmpty(dispatched);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("reports a handoff the PC did not start, so only a new request falls back", () =>
+    Effect.gen(function* () {
+      const { dispatched, layer } = harness({ pcStatus: "reachable", pcRefuses: true });
+      yield* Effect.gen(function* () {
+        const service = yield* TeamHandoffService.TeamHandoffService;
+        const result = yield* service.assign(scope(), {
+          assignments: [{ member: "builder", task: "Run the checks." }],
+        });
+        assert.equal(result.tasks[0]?.error, "PC did not start the task: offline.");
+        assert.isEmpty(dispatched);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect.each([
+    { name: "carries", pcUnguarded: false },
+    { name: "refuses", pcUnguarded: true },
+  ])("$name untrusted, unattended work for a linked PC", ({ pcUnguarded }) =>
+    Effect.gen(function* () {
+      const { dispatched, handoffs, layer } = harness({
+        pcStatus: "reachable",
+        pcOnly: true,
+        pcUnguarded,
+        scheduled: true,
+        untrusted: true,
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* TeamHandoffService.TeamHandoffService;
+        const assigned = yield* service
+          .assign(scope(), {
+            assignments: [{ member: "builder", task: "Triage the new issues." }],
+          })
+          .pipe(Effect.result);
+        if (pcUnguarded) {
+          assert.isTrue(assigned._tag === "Failure");
+          if (assigned._tag === "Failure") {
+            assert.equal(assigned.failure.code, "capability_denied");
+            assert.include(assigned.failure.message, "untrusted");
+          }
+          assert.isEmpty(handoffs);
+        } else {
+          assert.deepInclude(handoffs[0]?.team, { untrusted: true, unattended: true });
+        }
         assert.isEmpty(dispatched);
       }).pipe(Effect.provide(layer));
     }),
