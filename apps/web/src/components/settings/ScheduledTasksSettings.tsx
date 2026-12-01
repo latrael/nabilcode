@@ -91,6 +91,7 @@ import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
+import { GitHubWatchSettings } from "./GitHubWatchSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
@@ -487,6 +488,18 @@ export function ScheduledTasksSettings(target: {
           </div>
         )}
       </SettingsSection>
+      {(scope.kind === "environment" || scope.kind === "all") &&
+      connectedEnvironments.length > 0 ? (
+        <SettingsSection {...searchableSetting("github-watch")} variant="plain">
+          {connectedEnvironments.map((entry) => (
+            <GitHubWatchSettings
+              key={entry.environmentId}
+              environmentId={entry.environmentId}
+              label={entry.label}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}

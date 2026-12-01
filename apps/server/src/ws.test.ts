@@ -99,6 +99,7 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as TeamHandoffService from "./team/TeamHandoffService.ts";
+import * as GitHubWatch from "./githubWatch/GitHubWatch.ts";
 import * as AutonomyPolicy from "./autonomy/AutonomyPolicy.ts";
 import * as TeamLedger from "./team/TeamLedger.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
@@ -837,6 +838,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CabinetIngest.CabinetIngest)({}),
   Layer.mock(TeamHandoffService.TeamHandoffService)({}),
   Layer.mock(AutonomyPolicy.AutonomyPolicy)({}),
+  Layer.mock(GitHubWatch.GitHubWatch)({}),
   Layer.mock(TeamLedger.TeamLedger)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),

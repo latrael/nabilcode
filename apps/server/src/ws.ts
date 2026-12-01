@@ -128,6 +128,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as GitHubWatch from "./githubWatch/GitHubWatch.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -1472,6 +1473,7 @@ export const layerWsRpc = (
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const githubWatch = yield* GitHubWatch.GitHubWatch;
       const secretRequests = yield* SecretRequests.SecretRequests;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
@@ -2295,6 +2297,8 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
+        [WS_METHODS.githubWatchSubscribe]: () => githubWatch.subscribe(),
+        [WS_METHODS.githubWatchConfigure]: (input) => githubWatch.configure(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
@@ -3583,6 +3587,7 @@ export const layer = Layer.unwrap(
     const cabinetIngest = yield* CabinetIngest.CabinetIngest;
     const teamHandoffs = yield* TeamHandoffService.TeamHandoffService;
     const autonomy = yield* AutonomyPolicy.AutonomyPolicy;
+    const githubWatch = yield* GitHubWatch.GitHubWatch;
     const teamLedger = yield* TeamLedger.TeamLedger;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -3682,7 +3687,12 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(CabinetService.CabinetService, cabinet)),
               Layer.provide(Layer.succeed(CabinetIngest.CabinetIngest, cabinetIngest)),
               Layer.provide(Layer.succeed(TeamHandoffService.TeamHandoffService, teamHandoffs)),
-              Layer.provide(Layer.succeed(AutonomyPolicy.AutonomyPolicy, autonomy)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(AutonomyPolicy.AutonomyPolicy, autonomy),
+                  Layer.succeed(GitHubWatch.GitHubWatch, githubWatch),
+                ),
+              ),
               Layer.provide(Layer.succeed(TeamLedger.TeamLedger, teamLedger)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(

@@ -1,8 +1,10 @@
 import {
   CommandId,
+  DEFAULT_MODEL,
+  ProjectId,
+  ProviderInstanceId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type ProjectId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -45,6 +47,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -60,6 +63,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { isBuiltInTask } from "./builtInTasks.ts";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import {
   redactHeaders,
@@ -257,6 +261,19 @@ interface WebhookDeliveryRow {
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
+    readonly registerBuiltIn: (
+      id: ScheduledTaskId,
+      run: Effect.Effect<void, ScheduledTaskError>,
+    ) => Effect.Effect<void>;
+    readonly getBuiltIn: (
+      id: ScheduledTaskId,
+    ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
+    readonly upsertBuiltIn: (
+      input: Pick<ScheduledTaskUpsertInput, "title" | "enabled" | "schedule"> & {
+        id: ScheduledTaskId;
+      },
+    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+    readonly changes: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
     readonly list: () => Effect.Effect<ScheduledTaskListResult, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
@@ -510,6 +527,9 @@ export const layer = Layer.effect(
     const webhookFilteredLogWindows = yield* Ref.make<
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
+    const builtInRuns = yield* Ref.make(
+      new Map<ScheduledTaskId, Effect.Effect<void, ScheduledTaskError>>(),
+    );
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
@@ -557,7 +577,7 @@ export const layer = Layer.effect(
       const rows = yield* selectAllRows();
       const origin = yield* readWebhookOrigin;
       return yield* Effect.forEach(
-        rows,
+        rows.filter((row) => !isBuiltInTask(row.task_id)),
         (row) => decodeRow(row, origin).pipe(Effect.map(withPolicy)),
         { concurrency: 1 },
       );
@@ -622,7 +642,7 @@ export const layer = Layer.effect(
     );
 
     const loadTask = Effect.fn("ScheduledTaskService.loadTask")(function* (id: ScheduledTaskId) {
-      const task = yield* findTask(id);
+      const task = isBuiltInTask(id) ? null : yield* findTask(id);
       if (task === null) {
         return yield* taskError("Schedule task not found.", { taskId: id });
       }
@@ -1072,8 +1092,14 @@ export const layer = Layer.effect(
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const result =
-          active.threadId === null
+        const result = isBuiltInTask(active.id)
+          ? yield* Effect.exit(
+              (
+                (yield* Ref.get(builtInRuns)).get(active.id) ??
+                Effect.fail(taskError("Built-in task is unavailable.", { taskId: active.id }))
+              ).pipe(Effect.as(null)),
+            )
+          : active.threadId === null
             ? yield* Effect.exit(
                 threadLaunch
                   .launch({
@@ -1286,8 +1312,8 @@ export const layer = Layer.effect(
       );
       yield* Effect.forEach(
         due,
-        ({ task, dueAt }) =>
-          Effect.suspend(() =>
+        ({ task, dueAt }) => {
+          const run = Effect.suspend(() =>
             isMissedFixedTimeRun(task.schedule, dueAt, now)
               ? rescheduleMissedRun(
                   task,
@@ -1300,7 +1326,10 @@ export const layer = Layer.effect(
             Effect.catch((cause) =>
               Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
             ),
-          ),
+          );
+          // Built-in work can wait on the network; ordinary task dispatches only enqueue a turn.
+          return isBuiltInTask(task.id) ? Effect.forkIn(run, serviceScope) : run;
+        },
         { concurrency: 1, discard: true },
       );
     });
@@ -1405,7 +1434,7 @@ export const layer = Layer.effect(
       },
     );
 
-    const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
+    const save: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input) {
       // A webhook task the policy blocks can still be edited while it is off.
@@ -1574,6 +1603,25 @@ export const layer = Layer.effect(
       return { task: (yield* findTask(id)) ?? task };
     });
 
+    const upsert: ScheduledTaskService["Service"]["upsert"] = (input) =>
+      input.id !== undefined && isBuiltInTask(input.id)
+        ? Effect.fail(taskError("Schedule task not found.", { taskId: input.id }))
+        : save(input);
+
+    const upsertBuiltIn: ScheduledTaskService["Service"]["upsertBuiltIn"] = (input) =>
+      save({
+        ...input,
+        // Built-in tasks use the schedule and webhook fields; they never launch or bind a thread.
+        prompt: input.title,
+        projectId: ProjectId.make(input.id),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+        workspaceStrategy: { type: "root" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        createdBy: "system",
+        creationSource: "server",
+      });
+
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
@@ -1656,7 +1704,10 @@ export const layer = Layer.effect(
       );
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
-      deleteRow(input.id).pipe(
+      (isBuiltInTask(input.id)
+        ? Effect.fail(taskError("Schedule task not found.", { taskId: input.id }))
+        : deleteRow(input.id)
+      ).pipe(
         Effect.andThen(forgetWebhookTask(input.id)),
         Effect.andThen(notifyChanged),
         Effect.as({ id: input.id }),
@@ -1771,28 +1822,33 @@ export const layer = Layer.effect(
     const listWebhookDeliveries: ScheduledTaskService["Service"]["listWebhookDeliveries"] = (
       input,
     ) =>
-      sql<WebhookDeliveryRow>`
+      isBuiltInTask(input.id)
+        ? Effect.fail(taskError("Schedule task not found.", { taskId: input.id }))
+        : sql<WebhookDeliveryRow>`
         SELECT d.*, EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
           WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
         FROM scheduled_task_webhook_deliveries d WHERE task_id = ${input.id}
         ORDER BY received_at DESC, rowid DESC
       `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.map((rows) => ({
-          deliveries: rows
-            .filter(
-              (row) => input.acceptAnyOutcome === true || LEGACY_DELIVERY_OUTCOMES.has(row.outcome),
-            )
-            .map(decodeDeliverySummary),
-        })),
-        Effect.mapError((cause) =>
-          taskError("Could not list webhook deliveries.", { taskId: input.id, cause }),
-        ),
-      );
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => ({
+              deliveries: rows
+                .filter(
+                  (row) =>
+                    input.acceptAnyOutcome === true || LEGACY_DELIVERY_OUTCOMES.has(row.outcome),
+                )
+                .map(decodeDeliverySummary),
+            })),
+            Effect.mapError((cause) =>
+              taskError("Could not list webhook deliveries.", { taskId: input.id, cause }),
+            ),
+          );
 
     const getWebhookDelivery: ScheduledTaskService["Service"]["getWebhookDelivery"] = Effect.fn(
       "ScheduledTaskService.getWebhookDelivery",
     )(function* (input) {
+      if (isBuiltInTask(input.id))
+        return yield* taskError("Schedule task not found.", { taskId: input.id });
       const rows = yield* sql<WebhookDeliveryRow>`
           SELECT d.*, EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
             WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
@@ -2631,6 +2687,12 @@ export const layer = Layer.effect(
     yield* scheduler.register("webhook-coalescing", dispatchPending());
 
     return ScheduledTaskService.of({
+      registerBuiltIn: Effect.fn("ScheduledTaskService.registerBuiltIn")((id, run) =>
+        Ref.update(builtInRuns, (current) => new Map(current).set(id, run)),
+      ),
+      getBuiltIn: findTask,
+      upsertBuiltIn,
+      changes: PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription)),
       list,
       subscribeList,
       upsert,

@@ -251,3 +251,32 @@ the scope and merge strategy. GitHub rebases the remaining stack after merging.
 It can rewrite history and restart checks. If a layer fails, earlier updates remain; resolve that
 layer before retrying. GitHub may require manual conflict resolution after a lower layer is amended,
 even when its changes look independent. Stack actions require an environment that supports them.
+
+## Watch repositories with the Team
+
+In **Settings → Scheduled tasks → GitHub watch**, enter GitHub.com repositories as
+`owner/name`, choose a check interval (30 minutes by default) and a daily digest time
+in the environment's time zone, then enable the watch and save. The watch uses that
+environment's GitHub sign-in from **Settings → Source control**. For private repositories,
+the account needs access to issues, pull requests, and Actions runs. A repository starts
+collecting activity when you add it.
+
+Create the Team thread in **Settings → Team** and enable unattended work for at least one
+Runner. T3 queues new issues, pull requests, inline review comments, and failed GitHub Actions
+runs in the Team thread. The Lead hands each item to a Runner for a summary, suggested labels,
+and a suggested owner, then decides whether to start work. GitHub text is marked as untrusted.
+Opening a PR is allowed. The watch leaves merges to the owner. Any agent merge exposed through
+T3 must require Autonomy approval. The policy cannot intercept an agent's own shell, including
+`gh pr merge`. GitHub branch protections apply there.
+
+For earlier checks, turn on **Signed webhook** and save a signing secret. Copy the URL from
+T3 and add a JSON webhook in each GitHub repository's **Settings → Webhooks**. Use the same
+secret and select Issues, Pull requests, Pull request review comments, and Workflow runs. Use
+the relay URL if the environment has one, or an HTTPS URL GitHub can reach. T3 verifies the
+signature and deduplicates deliveries. A webhook wakes the same authenticated check used by
+the polling schedule.
+
+Link Telegram in **Settings → Telegram** to receive a daily count and links for activity sent to
+the Team. The watch status reports missing Team setup and poll, webhook, and digest errors.
+Unread digest activity carries forward if the environment misses the digest time or Telegram
+delivery fails.

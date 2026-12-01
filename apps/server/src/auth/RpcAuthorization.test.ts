@@ -99,6 +99,8 @@ describe("RPC authorization scopes", () => {
     );
     expect(requiredScopeForRpcMethod(WS_METHODS.teamCreateThread)).toBe(AuthSettingsWriteScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.autonomyRespond)).toBe(AuthSettingsWriteScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.githubWatchSubscribe)).toBe(AuthSettingsWriteScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.githubWatchConfigure)).toBe(AuthSettingsWriteScope);
   });
 
   it("lets thread readers observe and refresh checkout branches", () => {

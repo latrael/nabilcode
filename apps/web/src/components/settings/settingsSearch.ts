@@ -1158,6 +1158,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "github-watch",
+    title: "GitHub watch",
+    to: "/settings/scheduled-tasks",
+    scope: "environment",
+    searchTerms: ["repository issues pull requests CI triage Team Runner webhook Telegram digest"],
+  },
+  {
     id: "agent-browser-access",
     title: "Agent browser access",
     to: "/settings/browser",
