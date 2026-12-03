@@ -35,7 +35,10 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { watchAntigravitySubagents } from "../../provider/acp/AntigravitySubagentMonitor.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  watchAntigravityPromptOutcome,
+  watchAntigravityResume,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravitySubagentOutput,
@@ -305,6 +308,8 @@ export function makeAntigravityAcpAdapterFlavor(
             watchAntigravitySubagents({ profileDirectory, sessionId, publish }),
           watchPromptOutcome: (sessionId: string) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId),
+          watchNativeResume: (sessionId: string) =>
+            watchAntigravityResume(profileDirectory, sessionId),
         }),
   };
 }
