@@ -330,9 +330,15 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+/** Resolved again on every settings change; the snapshot is the only place clients read it. */
+interface ScratchWorkspaceRootChanged {
+  readonly type: "scratchWorkspaceRootChanged";
+  readonly root: string | undefined;
+}
+
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
-  liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
+  liveUpdates: Stream.Stream<ServerConfigStreamEvent | ScratchWorkspaceRootChanged, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
@@ -403,6 +409,13 @@ export const withLateConfigDiscovery = <E, R>(
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdated":
             return [{ ...current, settings: event.payload.settings }, [event]];
+          case "scratchWorkspaceRootChanged": {
+            if (current.scratchWorkspaceRoot === event.root) return [current, []];
+            const { scratchWorkspaceRoot: _previous, ...rest } = current;
+            const next =
+              event.root === undefined ? rest : { ...rest, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           // Themes and usage-limit sources survive snapshots because snapshots never include them.
           default:
             return [current, [event]];
@@ -3435,14 +3448,27 @@ export const layerWsRpc = (
                     )
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
-                Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+                Stream.mapEffect((settings) =>
+                  managedFolders.scratchRoot.pipe(
+                    Effect.map((scratchRoot) => [
+                      {
+                        version: 1 as const,
+                        type: "settingsUpdated" as const,
+                        payload: {
+                          settings: ServerSettings.redactServerSettingsForClient(
+                            settings,
+                            settingsClient,
+                          ),
+                        },
+                      },
+                      {
+                        type: "scratchWorkspaceRootChanged" as const,
+                        root: Option.getOrUndefined(scratchRoot),
+                      },
+                    ]),
+                  ),
                 ),
-                Stream.map((settings) => ({
-                  version: 1 as const,
-                  type: "settingsUpdated" as const,
-                  payload: { settings },
-                })),
+                Stream.flattenIterable,
               );
 
               const liveUpdates = Stream.merge(

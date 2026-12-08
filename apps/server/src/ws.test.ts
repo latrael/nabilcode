@@ -229,6 +229,32 @@ it.effect("resends late editors without rolling back updates already sent", () =
   }),
 );
 
+it.effect("resends the snapshot only when the No project folder moves", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({ scratchWorkspaceRoot: "/old" }),
+      Stream.make(
+        { type: "scratchWorkspaceRootChanged" as const, root: "/old" },
+        { type: "scratchWorkspaceRootChanged" as const, root: "/new" },
+        { type: "scratchWorkspaceRootChanged" as const, root: undefined },
+      ),
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.never },
+    ).pipe(Stream.take(2), Stream.runCollect);
+
+    assert.deepEqual(
+      Array.from(events).map((event) =>
+        event.type === "snapshot" ? (event.config.scratchWorkspaceRoot ?? null) : event.type,
+      ),
+      ["/new", null],
+    );
+  }),
+);
+
 it.effect("resends a reveal kind and remote targets that outlast the snapshot timeout", () =>
   Effect.gen(function* () {
     const targets = [{ kind: "mdns" as const, host: "test.local" }];

@@ -97,6 +97,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -383,6 +384,76 @@ it.effect("still knows No project when its folder is the target of a symlinked S
       assert.deepStrictEqual(yield* scratch.scratchRoot, Option.some(target));
     }),
   ),
+);
+
+it.effect("moves the No project to a new General folder, leaving its threads' folders", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { projectId } = yield* scratch.ensureScratchProject;
+      const before = Option.getOrThrow(
+        yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make("thread-before-move"),
+          text: "Before the move",
+        }),
+      );
+      const general = path.join(baseDir, "Code", "General");
+      yield* settings.updateSettings({ scratchDirectory: general });
+
+      assert.deepStrictEqual(yield* scratch.scratchRoot, Option.some(general));
+      assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
+      assert.equal(Option.getOrThrow(yield* projects.getById(projectId)).workspaceRoot, general);
+      assert.isTrue(yield* fileSystem.exists(before));
+      const after = Option.getOrThrow(
+        yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make("thread-after-move"),
+          text: "After the move",
+        }),
+      );
+      assert.equal(path.dirname(after), general);
+
+      yield* settings.updateSettings({ scratchDirectory: "" });
+      assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
+      assert.equal(
+        Option.getOrThrow(yield* projects.getById(projectId)).workspaceRoot,
+        path.resolve(baseDir, "scratch"),
+      );
+    }),
+  ),
+);
+
+it.effect(
+  "offers nothing, and says where to fix it, for a General folder git or the host rejects",
+  () =>
+    withScratch(({ baseDir }) =>
+      Effect.gen(function* () {
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const checkout = path.join(baseDir, "checkout");
+        yield* fileSystem.makeDirectory(checkout);
+        yield* git(checkout, ["init", "--quiet"]);
+
+        for (const [scratchDirectory, reason] of [
+          [path.join(checkout, "General"), "inside the Git repository"],
+          ["General", "not an absolute folder"],
+        ] as const) {
+          yield* settings.updateSettings({ scratchDirectory });
+          assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
+          const failure = yield* Effect.flip(scratch.ensureScratchProject);
+          assert.equal(failure._tag, "ScratchUnavailableError");
+          assert.include(failure.message, reason);
+          assert.include(failure.message, "Settings → Threads");
+        }
+      }),
+    ),
 );
 
 const GIT_IDENTITY_KEYS = [

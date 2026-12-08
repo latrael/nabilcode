@@ -1048,9 +1048,16 @@ const make = Effect.gen(function* () {
       );
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
-    const scratchRoot = yield* fs
-      .realPath(scratchFolderRoot(config.baseDir, path))
-      .pipe(Effect.orElseSucceed(() => null));
+    const scratchFolder = scratchFolderRoot(
+      isWorktreeDevHome ? { scratchDirectory: "" } : serverSettings,
+      config.baseDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    const scratchRoot =
+      scratchFolder === null
+        ? null
+        : yield* fs.realPath(scratchFolder).pipe(Effect.orElseSucceed(() => null));
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
     const scratchKeepReason = Effect.fn("StorageCleanup.scratchKeepReason")(function* (
       folder: string,
