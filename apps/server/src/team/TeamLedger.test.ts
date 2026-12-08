@@ -197,7 +197,7 @@ it.effect("adds a turn note in the Team thread only", () =>
       "Keep the older API.",
     );
     assert.deepEqual(notes, [
-      "Team ledger (T3 Code): 1 in flight, 1 recent decision.\n- Decision: Keep the older API.\n- builder: Task running (opus, 30m)",
+      "Team ledger (nabilcode): 1 in flight, 1 recent decision.\n- Decision: Keep the older API.\n- builder: Task running (opus, 30m)",
       undefined,
     ]);
   }),
@@ -230,7 +230,7 @@ it("leaves the note out of an empty ledger and caps a long one", () => {
     NOW,
   )!;
   assert.isAtMost(note.length, 600);
-  assert.match(note, /^Team ledger \(T3 Code\): 9 in flight\./);
+  assert.match(note, /^Team ledger \(nabilcode\): 9 in flight\./);
   assert.include(note, "- builder: A task with a long title");
   assert.notInclude(note, "task 5");
 });

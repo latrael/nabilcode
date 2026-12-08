@@ -524,7 +524,7 @@ const make = Effect.gen(function* () {
           ) {
             return yield* failure(
               "capability_denied",
-              `${where}, which runs a T3 Code version that cannot keep this work marked ${untrusted ? "untrusted" : "unattended"}. Update T3 Code there, or assign a member with a model on this environment.`,
+              `${where}, which runs a nabilcode version that cannot keep this work marked ${untrusted ? "untrusted" : "unattended"}. Update nabilcode there, or assign a member with a model on this environment.`,
             );
           }
         }

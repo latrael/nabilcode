@@ -25,13 +25,13 @@ export function antigravityUserAgent(platform: NodeJS.Platform, architecture: No
 
 const ANTIGRAVITY_SIGN_IN_LIMITS_MESSAGE = "Sign in with Google to see Antigravity limits.";
 export const ANTIGRAVITY_CREDENTIALS_UNREADABLE_MESSAGE =
-  "Antigravity limits are unavailable: T3 Code could not read the agy sign-in from the OS keychain (access was denied or no sign-in was found). Allow keychain access and refresh provider status.";
+  "Antigravity limits are unavailable: nabilcode could not read the agy sign-in from the OS keychain (access was denied or no sign-in was found). Allow keychain access and refresh provider status.";
 
 // The native agy CLI stores its Google token via go-keyring, shared by every instance (not per --gemini-dir).
 const KEYRING_SERVICE = "gemini";
 const KEYRING_ACCOUNT = "antigravity";
 export const ANTIGRAVITY_LIMITS_EXPIRED_MESSAGE =
-  "Antigravity limits are unavailable: the agy sign-in has expired and T3 Code cannot refresh it. Limits will appear once Antigravity refreshes its sign-in.";
+  "Antigravity limits are unavailable: the agy sign-in has expired and nabilcode cannot refresh it. Limits will appear once Antigravity refreshes its sign-in.";
 // agy embeds its installed-app OAuth clients; read them from the installed binary instead of vendoring them.
 const CLIENT_ID_PATTERN = /\d{6,}-[a-z0-9]{32}\.apps\.googleusercontent\.com/g;
 const CLIENT_SECRET_PATTERN = /GOCSPX-[A-Za-z0-9_-]{28}/g;

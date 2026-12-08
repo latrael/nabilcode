@@ -483,7 +483,7 @@ const make = Effect.gen(function* () {
         );
       if (tokens.refreshToken === undefined) {
         return yield* failed(
-          "Google gave no lasting access. Remove T3 Code at myaccount.google.com/permissions, then connect again.",
+          "Google gave no lasting access. Remove nabilcode at myaccount.google.com/permissions, then connect again.",
         );
       }
       const profile = yield* api.profile(tokens.accessToken).pipe(Effect.mapError(fromApi));

@@ -1,8 +1,8 @@
 # Gmail
 
-Connect one Gmail account to T3 Code and every agent can use it, whatever provider it runs on. Agents can search and read mail, label and archive threads, and write drafts. A draft goes out only after you approve it. New inbox mail goes to your [Team thread](team.md#the-team-thread) for the team to triage.
+Connect one Gmail account to nabilcode and every agent can use it, whatever provider it runs on. Agents can search and read mail, label and archive threads, and write drafts. A draft goes out only after you approve it. New inbox mail goes to your [Team thread](team.md#the-team-thread) for the team to triage.
 
-Gmail runs on the computer hosting T3 Code, with a Google Cloud OAuth client you create. Your mail and tokens stay between that computer and Google.
+Gmail runs on the computer hosting nabilcode, with a Google Cloud OAuth client you create. Your mail and tokens stay between that computer and Google.
 
 ## Set up
 
@@ -12,9 +12,9 @@ Gmail runs on the computer hosting T3 Code, with a Google Cloud OAuth client you
 4. Open **Settings → Gmail** and paste the client id and secret.
 5. Choose **Connect** and approve access in the page that opens. When it says you're signed in, the Gmail page shows the connected address.
 
-If you opened Settings from another device, Google's last page won't load, because it points at the computer hosting T3 Code. Copy that page's address from the browser's address bar, paste it into the box on the Gmail page, and choose **Finish**.
+If you opened Settings from another device, Google's last page won't load, because it points at the computer hosting nabilcode. Copy that page's address from the browser's address bar, paste it into the box on the Gmail page, and choose **Finish**.
 
-**Disconnect** revokes T3 Code's access at Google and forgets it. You can also remove access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions); then connect again to restore it.
+**Disconnect** revokes nabilcode's access at Google and forgets it. You can also remove access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions); then connect again to restore it.
 
 ## Sending
 

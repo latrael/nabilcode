@@ -1845,7 +1845,7 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["scratchDirectory"]}
             {...searchableSetting("general-folder")}
-            description="Where threads without a project work, each in its own folder, such as ~/Code/General. It can't be inside a Git repository. Leave empty to use the T3 home's scratch folder."
+            description="Where threads without a project work, each in its own folder, such as ~/Code/General. It can't be inside a Git repository. Leave empty to use the nabilcode home's scratch folder."
             resetAction={
               mixedScratchDirectory || settings.scratchDirectory !== "" ? (
                 <SettingResetButton
@@ -2375,7 +2375,7 @@ export function AboutSettingsPanel() {
           {...searchableSetting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? `T3 Code's policy. ${APP_BASE_NAME} sends no usage data unless T3CODE_TELEMETRY_ENABLED=true.`
+              ? `nabilcode's policy. ${APP_BASE_NAME} sends no usage data unless T3CODE_TELEMETRY_ENABLED=true.`
               : `How we handle your data. ${telemetryOff}`
           }
           control={
