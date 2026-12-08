@@ -8,6 +8,7 @@ import {
   cabinetCardKind,
   cardKindForPath,
   canResizeCardWidth,
+  fileCardLocation,
   closeCard,
   DEFAULT_LAYOUT,
   groupThreadsByProject,
@@ -337,6 +338,23 @@ describe("split across projects", () => {
     ]);
     expect(shape(" LOGIN ", 1)).toEqual([["api", ["env:4", "env:1"]]]);
     expect(shape("web")).toEqual([["web", ["env:2"]]]);
+  });
+});
+
+describe("fileCardLocation", () => {
+  it.each([
+    ["notes/README.md", "/repo", { cwd: "/repo", relativePath: "notes/README.md" }],
+    ["notes/README.md", null, null],
+    [
+      "/Users/me/Code/General/plan.md",
+      null,
+      { cwd: "/Users/me/Code/General", relativePath: "plan.md" },
+    ],
+    ["/plan.md", "/repo", { cwd: "/", relativePath: "plan.md" }],
+    ["C:\\Users\\me\\plan.md", null, { cwd: "C:\\Users\\me", relativePath: "plan.md" }],
+    ["C:\\plan.md", null, { cwd: "C:\\", relativePath: "plan.md" }],
+  ] as const)("%s in %s", (ref, projectCwd, location) => {
+    expect(fileCardLocation(ref, projectCwd)).toEqual(location);
   });
 });
 

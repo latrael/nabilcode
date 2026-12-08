@@ -1,4 +1,5 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isAbsolutePath } from "@t3tools/shared/path";
 
 import {
   PRIMARY_CARD_ID,
@@ -340,6 +341,25 @@ export const cardKindForPath = (relativePath: string): "markdown" | "pdf" | "htm
   if (lower.endsWith(".pdf")) return "pdf";
   if (/\.html?$/.test(lower)) return "html";
   return null;
+};
+
+/**
+ * Where a file card reads from. A ref is project-relative, or an absolute host path from a folder
+ * outside the project, which reads relative to its own folder.
+ */
+export const fileCardLocation = (
+  ref: string,
+  projectCwd: string | null,
+): { readonly cwd: string; readonly relativePath: string } | null => {
+  if (!isAbsolutePath(ref))
+    return projectCwd === null ? null : { cwd: projectCwd, relativePath: ref };
+  const separator = Math.max(ref.lastIndexOf("/"), ref.lastIndexOf("\\"));
+  const folder = ref.slice(0, separator);
+  return {
+    // A file at the root keeps the root's own separator: `/a.md` → `/`, `C:\a.md` → `C:\`.
+    cwd: folder === "" || folder.endsWith(":") ? ref.slice(0, separator + 1) : folder,
+    relativePath: ref.slice(separator + 1),
+  };
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

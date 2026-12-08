@@ -12,22 +12,33 @@ export interface RepoTreeTarget {
 }
 
 /**
- * The project's file tree. Markdown, PDF, and HTML files open as cards on that project's board;
- * other files do nothing here, since the board has no viewer for them.
+ * A file tree: the project's, or with `hostFolder` any folder on the environment's machine.
+ * Markdown, PDF, and HTML files open as cards on the active project's board; other files do
+ * nothing here, since the board has no viewer for them.
  */
-export function RepoTree({ target }: { target: RepoTreeTarget }) {
-  const { environmentId, projectId, cwd, projectName } = target;
+export function RepoTree(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly projectName: string;
+  readonly hostFolder?: boolean;
+  /** The board files open on; null when no project is active. */
+  readonly boardProjectId: ProjectId | null;
+}) {
+  const { environmentId, cwd, boardProjectId } = props;
   return (
     <FileBrowserPanel
       key={`${environmentId}:${cwd}`}
       environmentId={environmentId}
       cwd={cwd}
-      projectName={projectName}
+      projectName={props.projectName}
+      hostFolder={props.hostFolder ?? false}
       selectedPath={null}
       selectedPathRevealId={0}
       workspaceMutationId={null}
-      onOpenFile={(relativePath) => {
-        useBoardStore.getState().openFile(boardKey(environmentId, projectId), relativePath);
+      onOpenFile={(path) => {
+        // A host folder hands over absolute paths, which board cards read from their own folder.
+        if (boardProjectId === null) return;
+        useBoardStore.getState().openFile(boardKey(environmentId, boardProjectId), path);
       }}
     />
   );

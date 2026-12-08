@@ -29,7 +29,13 @@ import { useProject } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useCabinetItemTitles } from "../data/useCabinet";
 import { MemoryDock } from "../memory/MemoryDock";
-import { boardKey, canResizeCardWidth, DEFAULT_LAYOUT, layoutSlots } from "./board.logic";
+import {
+  boardKey,
+  canResizeCardWidth,
+  DEFAULT_LAYOUT,
+  fileCardLocation,
+  layoutSlots,
+} from "./board.logic";
 import {
   PRIMARY_CARD_ID,
   type BoardCard as BoardCardModel,
@@ -299,7 +305,7 @@ function FileCardBody(props: {
   readonly environmentId: EnvironmentId;
   readonly boardKey: string;
   readonly cwd: string | null;
-  /** Repo-relative path, or the Cabinet item id for a Cabinet card. */
+  /** Repo-relative or absolute host path, or the Cabinet item id for a Cabinet card. */
   readonly itemRef: string;
   readonly threadRef: ScopedThreadRef;
 }) {
@@ -319,22 +325,27 @@ function FileCardBody(props: {
       </Suspense>
     );
   }
-  if (props.cwd === null) return <FileSurfaceLoading />;
+  const location = fileCardLocation(props.itemRef, props.cwd);
+  if (location === null) return <FileSurfaceLoading />;
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       {props.kind === "pdf" ? (
-        <PdfCard environmentId={props.environmentId} cwd={props.cwd} relativePath={props.itemRef} />
+        <PdfCard
+          environmentId={props.environmentId}
+          cwd={location.cwd}
+          relativePath={location.relativePath}
+        />
       ) : props.kind === "html" ? (
         <HtmlCard
           environmentId={props.environmentId}
-          cwd={props.cwd}
-          relativePath={props.itemRef}
+          cwd={location.cwd}
+          relativePath={location.relativePath}
         />
       ) : (
         <MarkdownCard
           environmentId={props.environmentId}
-          cwd={props.cwd}
-          relativePath={props.itemRef}
+          cwd={location.cwd}
+          relativePath={location.relativePath}
           threadRef={props.threadRef}
         />
       )}
