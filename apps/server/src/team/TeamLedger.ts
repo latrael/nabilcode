@@ -65,7 +65,7 @@ export function formatLedgerNote(ledger: TeamLedgerSnapshot, now: number): strin
   });
   const more = ledger.inFlight.length - items.length;
   const lines = [
-    `Team ledger (T3 Code): ${counts(ledger).join(", ")}.`,
+    `Team ledger (nabilcode): ${counts(ledger).join(", ")}.`,
     ...ledger.recentDecisions
       .slice(0, 2)
       .map((decision) => `- Decision: ${oneLine(decision.text, 100)}`),

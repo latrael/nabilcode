@@ -403,7 +403,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       });
       const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
       const layerConfig = ConfigProvider.layer(
-        // T3CODE_TELEMETRY_ENABLED is unset: product events go to T3 Code, so they are opt-in.
+        // T3CODE_TELEMETRY_ENABLED is unset: product events go to nabilcode, so they are opt-in.
         ConfigProvider.fromUnknown({
           T3CODE_POSTHOG_KEY: "phc_test_key",
           T3CODE_POSTHOG_HOST: "http://localhost",

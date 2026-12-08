@@ -2,7 +2,7 @@
 
 Talk to one of your threads from Telegram. Messages you send go to the thread's agent, replies come back to the chat, and approval requests arrive as buttons you tap.
 
-Telegram runs on the computer hosting T3 Code. It stops while that computer sleeps or T3 Code is not running.
+Telegram runs on the computer hosting nabilcode. It stops while that computer sleeps or nabilcode is not running.
 
 ## Set up
 
@@ -20,7 +20,7 @@ Only linked accounts can use the bot. Remove an account from **Linked accounts**
 
 Send a voice note and the bot replies with what it heard, then sends that text to the thread like a typed message. Voice notes can be up to 5 minutes long.
 
-The computer hosting T3 Code transcribes voice notes with its local voice model, so the audio never leaves it. Download the model in **Settings → Voice** before you send voice notes. Audio files sent as music or documents are not transcribed.
+The computer hosting nabilcode transcribes voice notes with its local voice model, so the audio never leaves it. Download the model in **Settings → Voice** before you send voice notes. Audio files sent as music or documents are not transcribed.
 
 ## Messages from agents
 

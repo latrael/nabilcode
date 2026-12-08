@@ -179,7 +179,7 @@ describe("usage awareness", () => {
   it("describes the windows that limit the turn's model in one line", () => {
     const limited = reporting([{ ...window, usedPercent: 72 }, weekly, opus]);
     expect(formatUsageNote(limited, "sonnet", now)).toBe(
-      "Your usage limits (from T3 Code): Session 72% used, resets in 2h 0m; Weekly 40% used, resets in 3d 4h.",
+      "Your usage limits (from nabilcode): Session 72% used, resets in 2h 0m; Weekly 40% used, resets in 3d 4h.",
     );
     expect(formatUsageNote(limited, "opus", now)).toContain("Weekly · Opus 40% used");
   });
