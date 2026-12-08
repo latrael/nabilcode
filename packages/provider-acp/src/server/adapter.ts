@@ -364,6 +364,12 @@ export interface AcpAdapterV2Flavor {
       result: EffectAcpSchema.PromptResponse,
     ) => Effect.Effect<OrchestrationV2ProviderFailure | undefined>
   >;
+  /**
+   * Runs when a prompt completes. The returned effect completes if the agent later resumes
+   * on its own while no prompt streams its work; the adapter then queues a continuation turn
+   * whose prompt reopens the stream. A new turn cancels the wait.
+   */
+  readonly watchNativeResume?: (sessionId: string) => Effect.Effect<Effect.Effect<void>>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -2135,6 +2141,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           | undefined;
         let latestNativeSubagentContext: ActiveAcpTurn | undefined;
+        let nativeResumeWatch: Scope.Closeable | undefined;
         const nativeSubagentOwners = new Map<
           string,
           { readonly context: ActiveAcpTurn; readonly subagent: ActiveAcpSubagent }
@@ -5020,6 +5027,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
           });
           return true;
+        });
+
+        const closeNativeResumeWatch = Effect.suspend(() => {
+          const watch = nativeResumeWatch;
+          nativeResumeWatch = undefined;
+          return watch === undefined ? Effect.void : Scope.close(watch, Exit.void);
+        });
+
+        const armNativeResumeWatch = Effect.fnUntraced(function* (
+          sessionId: string,
+          generation: number,
+        ) {
+          if (flavor.watchNativeResume === undefined || continuationRequests === undefined) return;
+          yield* closeNativeResumeWatch;
+          const resumed = yield* flavor.watchNativeResume(sessionId);
+          const scope = yield* Scope.fork(runtimeScope ?? sessionScope);
+          nativeResumeWatch = scope;
+          yield* resumed.pipe(
+            Effect.andThen(
+              runRuntimeCallbackAtGeneration(generation, offerContinuationRun(sessionId)),
+            ),
+            Effect.forkIn(scope),
+          );
         });
 
         const applyLateBackgroundMutation = Effect.fnUntraced(function* (
@@ -8661,6 +8691,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 reason: "previous_turn_active",
               });
             }
+            yield* closeNativeResumeWatch;
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
@@ -9218,6 +9249,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void
                       );
                       return;
+                    }
+                    // Armed while this turn is active, so the next turn's start always cancels it.
+                    if (status === "completed") {
+                      yield* armNativeResumeWatch(requestedSessionId, promptGeneration);
                     }
                     yield* finalizeTurn(context, status);
                   }),

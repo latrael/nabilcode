@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite and lstat read the native session log.
+// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite, lstat and watch follow the native session log.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -8,6 +9,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -15,6 +17,7 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
+const PLANNER_RESPONSE_STEP_TYPE = 15;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
@@ -142,6 +145,72 @@ function turnFailure(
 }
 
 const conversationSegments = ["antigravity-acp", "conversations"];
+
+const plannedAfter = (index: number) => (database: NodeSqlite.DatabaseSync) =>
+  database
+    .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+    .get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+
+/**
+ * Antigravity streams a session only while a prompt is open. A background command or
+ * subagent that finishes after the prompt ends wakes the agent anyway, and its work and
+ * approval requests wait unseen for the next prompt. The returned effect completes once
+ * the session log shows the agent planning again after the steps present now.
+ */
+export const watchAntigravityResume = Effect.fn("AntigravityTurnOutcome.watchResume")(function* (
+  profileDirectory: string,
+  sessionId: string,
+) {
+  if (!NATIVE_SESSION_ID.test(sessionId)) return Effect.never;
+  const segments = [...conversationSegments, `${sessionId}.db`];
+  const located = yield* Effect.tryPromise({
+    try: async () => {
+      const root = await antigravityProfileRoot(profileDirectory);
+      if (root === undefined) return undefined;
+      const directory = await antigravityManagedPath(root, conversationSegments, "directory");
+      const database = await antigravityManagedPath(root, segments, "file");
+      return directory === undefined || database === undefined
+        ? undefined
+        : { root, directory: directory.path, database: database.path };
+    },
+    catch: sessionLogError,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (located === undefined) return Effect.never;
+  const baseline = yield* readSteps(located.database, lastStepIndex).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (baseline === undefined) return Effect.never;
+  const resumed = Effect.tryPromise({
+    try: () => antigravityManagedPath(located.root, segments, "file"),
+    catch: sessionLogError,
+  }).pipe(
+    Effect.flatMap((database) =>
+      database === undefined
+        ? Effect.succeed(false)
+        : readSteps(database.path, plannedAfter(baseline)),
+    ),
+    Effect.map((planned) => planned === true),
+    Effect.orElseSucceed(() => false),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const changes = yield* Queue.sliding<void>(1);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const watch = NodeFS.watch(located.directory, { persistent: false }, (_event, file) => {
+            if (file?.toString().startsWith(`${sessionId}.db`))
+              Queue.offerUnsafe(changes, undefined);
+          });
+          watch.on("error", () => {});
+          return watch;
+        }),
+        (watch) => Effect.sync(() => watch.close()),
+      );
+      // Steps written before the watch started are checked once here.
+      while (!(yield* resumed)) yield* Queue.take(changes);
+    }),
+  );
+});
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its

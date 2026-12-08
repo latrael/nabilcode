@@ -1606,6 +1606,94 @@ describe("AcpAdapterV2", () => {
       assert.equal(watchedSessions[0], watchedSessions[1]);
     }).pipe(Effect.provide(layerTest)),
   );
+  it.live(
+    "queues a continuation when the agent resumes after its prompt, unless a turn starts first",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-native-resume");
+        const threadId = ThreadId.make("thread-acp-native-resume");
+        const watches: Array<{
+          resume: Deferred.Deferred<void>;
+          cancelled: Deferred.Deferred<void>;
+        }> = [];
+        const offers =
+          yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          continuationRequests: {
+            offer: (request) => Queue.offer(offers, request).pipe(Effect.asVoid),
+          },
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            watchNativeResume: () =>
+              Effect.gen(function* () {
+                const watch = {
+                  resume: yield* Deferred.make<void>(),
+                  cancelled: yield* Deferred.make<void>(),
+                };
+                watches.push(watch);
+                return Deferred.await(watch.resume).pipe(
+                  Effect.onInterrupt(() => Deferred.succeed(watch.cancelled, undefined)),
+                );
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-native-resume"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* runtime.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            yield* runtime.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runDrain,
+            );
+          });
+
+        yield* runTurn(1);
+        // The user's next turn reopens the stream itself, so it cancels the first wait.
+        yield* runTurn(2);
+        yield* Deferred.await(watches[0]!.cancelled);
+        yield* Deferred.succeed(watches[1]!.resume, undefined);
+        const offer = yield* Queue.take(offers);
+        assert.equal(offer.threadId, threadId);
+        assert.equal(offer.providerThreadId, providerThread.id);
+        assert.lengthOf(watches, 2);
+      }).pipe(Effect.provide(layerTest)),
+  );
   it.live("retains returned usage when Stop finalizes before the prompt callback", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-prompt-usage-stop");

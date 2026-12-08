@@ -3,16 +3,18 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import { watchAntigravityPromptOutcome, watchAntigravityResume } from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
 const ERROR_MESSAGE = 17;
+const SYSTEM_MESSAGE = 101;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
 const errorPayload = (error: string) =>
@@ -206,6 +208,45 @@ describe("watchAntigravityPromptOutcome", () => {
         code: "QUOTA_EXHAUSTED",
         retryable: true,
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("watchAntigravityResume", () => {
+  it.effect("completes when the agent plans again after its prompt ended", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "e6aba774-5472-4277-b6ee-27b2e05570a7";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const append = (type: number, payload: string) => {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps (step_type, step_payload) VALUES (?, ?)")
+            .run(type, Buffer.from(payload));
+        } finally {
+          database.close();
+        }
+      };
+
+      // Trimmed from a live session: the reply promises work a background command is still doing.
+      append(USER_INPUT, "Audit the breaks.");
+      append(TOOL, "Tool is running as a background task with task id: task-356");
+      append(PLANNER_RESPONSE, "Pulling all passing exploit scripts (~25s).");
+      const resumed = yield* watchAntigravityResume(profileDirectory, sessionId);
+      const waiting = yield* Effect.forkChild(resumed);
+      append(
+        SYSTEM_MESSAGE,
+        'Task id "task-356" finished with result: Command exited with code 0.',
+      );
+      append(PLANNER_RESPONSE, "");
+      yield* Fiber.join(waiting);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
