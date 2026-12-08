@@ -899,16 +899,19 @@ describe("serverSettings helpers", () => {
   });
 });
 
-describe("worktreesDirectory", () => {
-  it("remembers previous custom locations so their worktrees stay managed", () => {
-    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { worktreesDirectory: "/a" });
-    expect(first.previousWorktreesDirectories).toEqual([]);
-    const second = applyServerSettingsPatch(first, { worktreesDirectory: "/b" });
-    expect(second.previousWorktreesDirectories).toEqual(["/a"]);
-    const reset = applyServerSettingsPatch(second, { worktreesDirectory: "" });
-    expect(reset.previousWorktreesDirectories).toEqual(["/a", "/b"]);
-    const back = applyServerSettingsPatch(reset, { worktreesDirectory: "/a" });
-    expect(back.previousWorktreesDirectories).toEqual(["/b"]);
+describe("managed directory settings", () => {
+  it.each([
+    ["worktreesDirectory", "previousWorktreesDirectories"],
+    ["scratchDirectory", "previousScratchDirectories"],
+  ] as const)("%s remembers previous custom locations in %s", (key, previousKey) => {
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { [key]: "/a" });
+    expect(first[previousKey]).toEqual([]);
+    const second = applyServerSettingsPatch(first, { [key]: "/b" });
+    expect(second[previousKey]).toEqual(["/a"]);
+    const reset = applyServerSettingsPatch(second, { [key]: "" });
+    expect(reset[previousKey]).toEqual(["/a", "/b"]);
+    const back = applyServerSettingsPatch(reset, { [key]: "/a" });
+    expect(back[previousKey]).toEqual(["/b"]);
   });
 });
 

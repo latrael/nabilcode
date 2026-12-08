@@ -1026,6 +1026,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["base directory folder browser path home"],
   },
   {
+    id: "general-folder",
+    title: "General folder",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["no project scratch threads without a project folder directory path workspace"],
+  },
+  {
     id: "ghq-clone-layout",
     title: "Clone into host folders",
     to: "/settings/threads",

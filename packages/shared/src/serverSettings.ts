@@ -381,6 +381,16 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/** The directories a setting used before, newest last, without the one it now uses. */
+const withPreviousDirectory = (
+  current: string,
+  previous: ReadonlyArray<string>,
+  next: string,
+): ReadonlyArray<string> => [
+  ...previous.filter((directory) => directory !== next),
+  ...(current !== "" && !previous.includes(current) ? [current] : []),
+];
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -545,15 +555,20 @@ export function applyServerSettingsPatch(
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory
       ? {
-          previousWorktreesDirectories: [
-            ...current.previousWorktreesDirectories.filter(
-              (directory) => directory !== patch.worktreesDirectory,
-            ),
-            ...(current.worktreesDirectory !== "" &&
-            !current.previousWorktreesDirectories.includes(current.worktreesDirectory)
-              ? [current.worktreesDirectory]
-              : []),
-          ],
+          previousWorktreesDirectories: withPreviousDirectory(
+            current.worktreesDirectory,
+            current.previousWorktreesDirectories,
+            patch.worktreesDirectory,
+          ),
+        }
+      : {}),
+    ...(patch.scratchDirectory !== undefined && patch.scratchDirectory !== current.scratchDirectory
+      ? {
+          previousScratchDirectories: withPreviousDirectory(
+            current.scratchDirectory,
+            current.previousScratchDirectories,
+            patch.scratchDirectory,
+          ),
         }
       : {}),
     // Per host, a patched field replaces the saved one: deepMerge would keep a cleared account pin.

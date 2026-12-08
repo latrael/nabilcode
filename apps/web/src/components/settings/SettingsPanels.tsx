@@ -1776,6 +1776,10 @@ export function ThreadsSettingsPanel() {
     true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  const mixedScratchDirectory = useScopedSettingsMixed(["scratchDirectory"]);
+  const supportsScratchDirectory = connectedEnvironments.every(
+    (target) => target.serverConfig?.environment.capabilities.scratchDirectory === true,
+  );
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
@@ -1836,6 +1840,34 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+        {!isProjectScope && supportsScratchDirectory ? (
+          <SettingsRow
+            serverScoped
+            settingKeys={["scratchDirectory"]}
+            {...searchableSetting("general-folder")}
+            description="Where threads without a project work, each in its own folder, such as ~/Code/General. It can't be inside a Git repository. Leave empty to use the T3 home's scratch folder."
+            resetAction={
+              mixedScratchDirectory || settings.scratchDirectory !== "" ? (
+                <SettingResetButton
+                  label="General folder"
+                  onClick={() => updateSettings({ scratchDirectory: "" })}
+                />
+              ) : null
+            }
+            control={
+              <DraftInput
+                size="sm"
+                className="w-full sm:w-72"
+                value={mixedScratchDirectory ? "" : settings.scratchDirectory}
+                onCommit={(next) => updateSettings({ scratchDirectory: next.trim() })}
+                normalizeDraft={resolvePastedPath}
+                placeholder={mixedScratchDirectory ? "Mixed" : "Default"}
+                spellCheck={false}
+                aria-label="General folder"
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       <ProjectDefaultsSettings category="general" />
