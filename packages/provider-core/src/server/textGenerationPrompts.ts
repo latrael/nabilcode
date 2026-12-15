@@ -503,3 +503,56 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
 
   return { prompt, outputSchema };
 }
+
+export interface CabinetMemoryExtractionPromptInput {
+  readonly userMessage: string;
+  readonly assistantMessage: string;
+  readonly projectTitle?: string | undefined;
+  readonly existingTitles?: ReadonlyArray<string> | undefined;
+}
+
+export function buildCabinetMemoryExtractionPrompt(input: CabinetMemoryExtractionPromptInput) {
+  const existing = (input.existingTitles ?? [])
+    .map((title) => title.trim())
+    .filter((title) => title.length > 0)
+    .slice(0, 40);
+  const existingSection =
+    existing.length === 0
+      ? ""
+      : `\n\nExisting memory titles (do not duplicate these):\n${existing.map((title) => `- ${title}`).join("\n")}`;
+  const projectLine =
+    input.projectTitle === undefined || input.projectTitle.trim() === ""
+      ? 'Project context: none (use scope "general" for all proposals).'
+      : `Project context: ${input.projectTitle.trim()} (use scope "project" for repo/project facts, "general" for owner-level preferences or cross-project facts).`;
+
+  const prompt = [
+    "Extract 0 to 3 durable, atomic memory proposals for the owner's personal Cabinet library from this completed conversation turn.",
+    "Return JSON only matching the schema. Return an empty `proposals` array for routine coding chatter, status checks, temporary debugging details, or anything already covered.",
+    "Only propose facts that will still matter in future sessions: owner preferences, explicit decisions, architecture/workflow constraints, or non-obvious gotchas.",
+    "Rules:",
+    "- Keep each `title` concise (under 70 characters) and each `fact` 1-2 concrete sentences.",
+    "- Never include secrets, tokens, passwords, private URLs with credentials, or ephemeral paths.",
+    "- Provide 1-4 short lowercase tags per proposal.",
+    projectLine,
+    `\nUser message:\n${limitSection(input.userMessage, 4_000)}`,
+    `\nAssistant reply:\n${limitSection(input.assistantMessage, 6_000)}`,
+    existingSection,
+  ]
+    .filter((part) => part.length > 0)
+    .join("\n");
+
+  const outputSchema = Schema.Struct({
+    proposals: Schema.Array(
+      Schema.Struct({
+        title: Schema.String,
+        fact: Schema.String,
+        tags: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+        scope: Schema.Literals(["project", "general"]).pipe(
+          Schema.withDecodingDefault(Effect.succeed("project" as const)),
+        ),
+      }),
+    ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  });
+
+  return { prompt, outputSchema };
+}

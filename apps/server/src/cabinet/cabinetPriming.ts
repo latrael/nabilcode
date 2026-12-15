@@ -49,40 +49,61 @@ function intentOf(item: Pick<CabinetItem, "body" | "frontmatter">): string | und
   return paragraph.length === 0 ? undefined : paragraph.join(" ");
 }
 
+export interface CabinetPrimingMemory {
+  readonly title: string;
+  readonly text: string;
+}
+
+const MAX_MEMORY_CHARS = 180;
+
 /**
- * First-turn context for a thread whose project links a Cabinet project: its intent, open
- * questions and unchecked checklist items, capped at CABINET_PRIMING_MAX_BYTES. With Cabinet's
- * MCP tools it points to them for the rest.
+ * First-turn context for a thread whose project links a Cabinet project: its intent, recent
+ * active memories, open questions and unchecked checklist items, capped at
+ * CABINET_PRIMING_MAX_BYTES. With Cabinet's MCP tools it directs agents to read and propose.
  */
 export function buildCabinetPriming(
   item: Pick<CabinetItem, "slug" | "title" | "body" | "frontmatter">,
-  options: { readonly tools: boolean },
+  options: {
+    readonly tools: boolean;
+    readonly memories?: ReadonlyArray<CabinetPrimingMemory>;
+  },
 ): string {
   const header = `## Cabinet project: ${truncate(item.title, MAX_TITLE_CHARS)}`;
   const instruction = options.tools
-    ? `Call the cabinet \`get_context\` tool with topic \`${item.slug}\` before substantive work; use \`remember\` to propose durable decisions.`
+    ? `Use the cabinet MCP tools proactively: call \`get_context\` with topic \`${item.slug}\` before substantive work, and call \`remember\` to propose durable decisions, preferences, architecture constraints, or gotchas.`
     : "";
   const intent = intentOf(item);
+  const memoryLines = (options.memories ?? [])
+    .map((memory) => {
+      const title = memory.title.trim();
+      const text = memory.text.replace(/\s+/g, " ").trim();
+      if (title === "" && text === "") return "";
+      if (text === "" || text.toLowerCase() === title.toLowerCase()) return title;
+      if (title === "") return text;
+      return `${title}: ${text}`;
+    })
+    .filter((entry) => entry.length > 0);
   const questions = bullets(section(item.body, "questions")).filter((entry) => !entry.done);
   const checklist = bullets(section(item.body, "checklist")).filter(
     (entry) => entry.done === false,
   );
-  const groups: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
-    ["Open questions:", questions.map((entry) => entry.text)],
-    ["Open checklist items:", checklist.map((entry) => entry.text)],
+  const groups: ReadonlyArray<readonly [string, ReadonlyArray<string>, number]> = [
+    ["Active memories:", memoryLines, MAX_MEMORY_CHARS],
+    ["Open questions:", questions.map((entry) => entry.text), MAX_ITEM_CHARS],
+    ["Open checklist items:", checklist.map((entry) => entry.text), MAX_ITEM_CHARS],
   ];
 
   const lines = [header];
   if (intent !== undefined) lines.push(`Intent: ${truncate(intent, MAX_INTENT_CHARS)}`);
   let used = bytes([...lines, instruction].join("\n"));
   const fits = (line: string) => used + bytes(line) + 1 <= CABINET_PRIMING_MAX_BYTES;
-  for (const [title, entries] of groups) {
+  for (const [title, entries, maxChars] of groups) {
     const first = entries[0];
-    if (first === undefined || !fits(`${title}\n- ${truncate(first, MAX_ITEM_CHARS)}`)) continue;
+    if (first === undefined || !fits(`${title}\n- ${truncate(first, maxChars)}`)) continue;
     lines.push(title);
     used += bytes(title) + 1;
     for (const entry of entries) {
-      const line = `- ${truncate(entry, MAX_ITEM_CHARS)}`;
+      const line = `- ${truncate(entry, maxChars)}`;
       if (!fits(line)) break;
       lines.push(line);
       used += bytes(line) + 1;
@@ -90,4 +111,12 @@ export function buildCabinetPriming(
   }
   if (instruction !== "") lines.push(instruction);
   return lines.join("\n");
+}
+
+/** First-turn pointer when Cabinet MCP tools are attached to a thread without a linked project. */
+export function buildUnlinkedCabinetPriming(): string {
+  return [
+    "## Cabinet library",
+    "Your cabinet MCP tools are connected to the owner's library. Call `get_context` or `recall` before substantive work on topics or projects the owner cares about, and call `remember` to propose durable decisions, preferences, or gotchas (omit `project` for owner-level facts; pass an existing slug from `list_projects` for project facts).",
+  ].join("\n");
 }

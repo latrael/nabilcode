@@ -44,6 +44,31 @@ function setup(state: CabinetState, cabinet: { readonly enabled?: boolean } = {}
             return { state, baseUrl: input.baseUrl ?? "" };
           }),
         getItem: () => Effect.succeed({ item: project }),
+        listProposals: () =>
+          Effect.succeed({
+            proposals: [
+              {
+                id: "01MEM",
+                slug: "warm-bulb",
+                path: "memories/warm-bulb.md",
+                title: "Warm bulb",
+                text: "Prefer 2700K bulbs.",
+                status: "approved",
+                hash: "h",
+                agent: "claude",
+                proposed_by: "agent:claude",
+                proposed_at: "2026-12-06T00:00:00Z",
+                thread_id: null,
+                project_ids: ["01PROJECT"],
+                sources: [],
+                decided_by: "you",
+                decided_at: "2026-12-06T00:01:00Z",
+                reject_reason: null,
+                original_text: null,
+              },
+            ],
+            total: 1,
+          }),
       }),
     ),
     Layer.provide(
@@ -75,13 +100,18 @@ it.effect("gives a linked thread Cabinet's tools and priming from one cached pro
     ]);
     const priming = yield* context.firstTurnPriming({ projectId: linked, tools: true });
     assert.include(priming, "- Order the lamp");
+    assert.include(priming, "- Warm bulb: Prefer 2700K bulbs.");
     assert.include(priming, "topic `reading-corner`");
-    // An unlinked project still gets the tools, but there is nothing to prime from.
+    // An unlinked project still gets tools and a general Cabinet pointer when tools are attached.
     assert.lengthOf(
       yield* context.mcpServers({ threadId, projectId: unlinked, agent: "codex" }),
       1,
     );
-    assert.isUndefined(yield* context.firstTurnPriming({ projectId: unlinked, tools: true }));
+    assert.include(
+      yield* context.firstTurnPriming({ projectId: unlinked, tools: true }),
+      "## Cabinet library",
+    );
+    assert.isUndefined(yield* context.firstTurnPriming({ projectId: unlinked, tools: false }));
     assert.deepEqual(probes, ["http://cabinet.test"]);
   }).pipe(Effect.provide(layer));
 });

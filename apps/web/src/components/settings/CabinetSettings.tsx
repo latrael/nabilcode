@@ -165,6 +165,27 @@ function CabinetSettings({ environmentId }: { readonly environmentId: Environmen
         />
         <SettingsRow
           serverScoped
+          {...searchableSetting("cabinet-auto-propose-memories")}
+          settingKeys={["cabinet"]}
+          description={
+            <T>
+              Automatically review completed turns in the background and file durable decisions,
+              preferences, and gotchas as Cabinet memory proposals.
+            </T>
+          }
+          control={
+            <Switch
+              checked={cabinet.autoProposeMemories}
+              disabled={!cabinet.enabled || !canWrite}
+              onCheckedChange={(checked) =>
+                updateSettings({ cabinet: { autoProposeMemories: Boolean(checked) } })
+              }
+              aria-label={gt("Auto-propose memories")}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
           {...searchableSetting("cabinet-base-url")}
           settingKeys={["cabinet"]}
           description={

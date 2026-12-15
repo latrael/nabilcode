@@ -507,6 +507,7 @@ describe("cabinet settings", () => {
       mcpTransport: "http",
       agentToken: "",
       cliCommand: "cabinet",
+      autoProposeMemories: true,
     });
     expect(decodeServerSettings({ cabinet: { enabled: true } }).cabinet).toEqual({
       ...DEFAULT_SERVER_SETTINGS.cabinet,

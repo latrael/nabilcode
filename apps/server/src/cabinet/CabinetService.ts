@@ -161,6 +161,14 @@ export class CabinetService extends Context.Service<
     readonly capture: (
       input: CabinetCaptureInput,
     ) => Effect.Effect<CabinetCaptureResult, CabinetError>;
+    readonly proposeMemory: (input: {
+      readonly threadId: ThreadId;
+      readonly project?: string | undefined;
+      readonly title: string;
+      readonly fact: string;
+      readonly tags?: ReadonlyArray<string> | undefined;
+      readonly sourceUrl: string;
+    }) => Effect.Effect<void, CabinetError>;
     readonly proposeTeamTask: (input: {
       readonly taskId: NodeId;
       readonly threadId: ThreadId;
@@ -474,17 +482,16 @@ const make = Effect.gen(function* () {
 
   const proposalPath = (id: string) => `/api/memory/proposals/${encodeURIComponent(id)}`;
 
-  const proposeTeamTask: CabinetService["Service"]["proposeTeamTask"] = Effect.fn(
-    "CabinetService.proposeTeamTask",
+  const proposeMemory: CabinetService["Service"]["proposeMemory"] = Effect.fn(
+    "CabinetService.proposeMemory",
   )(function* (input) {
     const { cabinet } = yield* readSettings;
-    if (!cabinet.enabled || input.text.trim().length < 3) return;
+    if (!cabinet.enabled || input.fact.trim().length < 3) return;
     const connection = yield* toConnection(
       cabinet.baseUrl,
       cabinet.agentToken === "" ? cabinet.token : cabinet.agentToken,
     );
     if (connection.token === "") return yield* new CabinetUnauthorizedError({});
-    const source = `urn:t3code:team-task:${encodeURIComponent(input.taskId)}`;
     const limit = 200;
     // Cabinet's remember call has no idempotency key. Its reviewed proposals keep the source.
     for (let offset = 0; ; offset += limit) {
@@ -497,8 +504,13 @@ const make = Effect.gen(function* () {
         },
         connection,
       );
-      if (page.proposals.some((proposal) => proposal.sources.some(({ url }) => url === source)))
+      if (
+        page.proposals.some((proposal) =>
+          proposal.sources.some(({ url }) => url === input.sourceUrl),
+        )
+      ) {
         return;
+      }
       if (offset + limit >= page.total) break;
     }
 
@@ -516,15 +528,28 @@ const make = Effect.gen(function* () {
             name: "remember",
             arguments: {
               title: input.title,
-              fact: input.text,
+              fact: input.fact,
               thread_id: input.threadId,
-              sources: [{ url: source }],
+              ...(input.project === undefined ? {} : { project: input.project }),
+              ...(input.tags === undefined || input.tags.length === 0 ? {} : { tags: input.tags }),
+              sources: [{ url: input.sourceUrl }],
             },
           },
         },
       },
       connection,
     );
+  });
+
+  const proposeTeamTask: CabinetService["Service"]["proposeTeamTask"] = Effect.fn(
+    "CabinetService.proposeTeamTask",
+  )(function* (input) {
+    yield* proposeMemory({
+      threadId: input.threadId,
+      title: input.title,
+      fact: input.text,
+      sourceUrl: `urn:t3code:team-task:${encodeURIComponent(input.taskId)}`,
+    });
   });
 
   const listProposals = Effect.fn("CabinetService.listProposals")(function* (
@@ -703,6 +728,7 @@ const make = Effect.gen(function* () {
     updateItem,
     addToProject,
     capture,
+    proposeMemory,
     proposeTeamTask,
     listProposals,
     proposalCounts: proposalCounts(),
