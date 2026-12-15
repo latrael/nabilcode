@@ -12,7 +12,7 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CabinetService from "./CabinetService.ts";
 import { cabinetMcpDescriptor } from "./cabinetMcp.ts";
-import { buildCabinetPriming } from "./cabinetPriming.ts";
+import { buildCabinetPriming, buildUnlinkedCabinetPriming } from "./cabinetPriming.ts";
 
 /** Turns read reachability from here, so a turn waits on a probe at most once per window. */
 const REACHABILITY_TIME_TO_LIVE = Duration.seconds(15);
@@ -93,14 +93,36 @@ const make = Effect.gen(function* () {
     readonly tools: boolean;
   }) {
     const cabinetSettings = yield* readCabinet(input.projectId);
-    if (cabinetSettings?.cabinetProjectRef === undefined) return undefined;
+    if (cabinetSettings === undefined) return undefined;
     if (!(yield* Cache.get(reachability, cabinetSettings.config.baseUrl))) return undefined;
-    const detail = yield* cabinet
-      .getItem({ id: cabinetSettings.cabinetProjectRef })
-      .pipe(Effect.timeout(PRIMING_TIMEOUT), Effect.option);
-    return Option.isNone(detail)
-      ? undefined
-      : buildCabinetPriming(detail.value.item, { tools: input.tools });
+    if (cabinetSettings.cabinetProjectRef === undefined) {
+      return input.tools ? buildUnlinkedCabinetPriming() : undefined;
+    }
+    const [detail, approvedMemories] = yield* Effect.all(
+      [
+        cabinet
+          .getItem({ id: cabinetSettings.cabinetProjectRef })
+          .pipe(Effect.timeout(PRIMING_TIMEOUT), Effect.option),
+        cabinet
+          .listProposals({
+            project: cabinetSettings.cabinetProjectRef,
+            status: "approved",
+            limit: 6,
+          })
+          .pipe(Effect.timeout(PRIMING_TIMEOUT), Effect.option),
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (Option.isNone(detail)) {
+      return input.tools ? buildUnlinkedCabinetPriming() : undefined;
+    }
+    const memories = Option.isSome(approvedMemories)
+      ? approvedMemories.value.proposals.map((proposal) => ({
+          title: proposal.title,
+          text: proposal.text,
+        }))
+      : [];
+    return buildCabinetPriming(detail.value.item, { tools: input.tools, memories });
   });
 
   return CabinetAgentContext.of({ mcpServers, firstTurnPriming });

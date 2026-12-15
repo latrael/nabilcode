@@ -1369,6 +1369,8 @@ export const CabinetSettings = Schema.Struct({
   agentToken: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The Cabinet CLI agents start for MCP over stdio. */
   cliCommand: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("cabinet"))),
+  /** Automatically extract durable facts into Cabinet memory proposals after completed turns. */
+  autoProposeMemories: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type CabinetSettings = typeof CabinetSettings.Type;
 
@@ -1571,6 +1573,7 @@ export const ServerSettings = Schema.Struct({
         mcpTransport: "http" as const,
         agentToken: "",
         cliCommand: "cabinet",
+        autoProposeMemories: true,
       }),
     ),
   ),
@@ -2074,6 +2077,7 @@ export const ServerSettingsPatch = Schema.Struct({
       mcpTransport: Schema.optionalKey(CabinetMcpTransport),
       agentToken: Schema.optionalKey(SettingsSecretValue),
       cliCommand: Schema.optionalKey(TrimmedString),
+      autoProposeMemories: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   telegram: Schema.optionalKey(

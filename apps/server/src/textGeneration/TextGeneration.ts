@@ -47,7 +47,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "extractCabinetMemories";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -224,6 +225,14 @@ export const make = Effect.gen(function* () {
               modelSelection,
             });
           }),
+      );
+    }),
+    extractCabinetMemories: Effect.fn("TextGeneration.extractCabinetMemories")(function (input) {
+      return generate(
+        "extractCabinetMemories",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.extractCabinetMemories({ ...input, modelSelection }),
       );
     }),
   });

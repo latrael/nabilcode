@@ -57,6 +57,7 @@ import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CabinetIngest from "./cabinet/CabinetIngest.ts";
 import * as CabinetAgentContext from "./cabinet/CabinetAgentContext.ts";
+import * as CabinetMemoryExtractor from "./cabinet/CabinetMemoryExtractor.ts";
 import * as CabinetService from "./cabinet/CabinetService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as VoiceNoteTranscriber from "./speech/VoiceNoteTranscriber.ts";
@@ -618,6 +619,13 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(ProjectionStoreV2.layer),
       Layer.provide(layerPullRequestService),
       Layer.provide(RuntimeLayer.layerProjectService),
+      Layer.provide(
+        CabinetMemoryExtractor.layer.pipe(
+          Layer.provide(ProjectionStoreV2.layer),
+          Layer.provide(RuntimeLayer.layerProjectService),
+          Layer.provide(CabinetService.layer),
+        ),
+      ),
     ),
   ),
 );

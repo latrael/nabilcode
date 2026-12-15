@@ -322,6 +322,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["library notes memory knowledge connect enable"],
   },
   {
+    id: "cabinet-auto-propose-memories",
+    title: "Auto-propose memories",
+    to: "/settings/cabinet",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["cabinet memory proposals extract automatic background remember"],
+  },
+  {
     id: "cabinet-base-url",
     title: "Cabinet base URL",
     to: "/settings/cabinet",
