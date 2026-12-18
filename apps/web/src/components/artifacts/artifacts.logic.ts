@@ -167,6 +167,28 @@ export function artifactsFromFileChanges(
   return [...byPath.values()];
 }
 
+// A Markdown link target, or an inline-code path (rendered as a file pill).
+const LINK_TARGET =
+  /\]\(\s*<?((?:file:\/\/)?(?:\/|~\/|[A-Za-z]:[\\/])[^)>\n]*?)>?\s*\)|`((?:\/|~\/|[A-Za-z]:[\\/])[^`\n]+)`/g;
+
+/**
+ * Renderable files a reply links by absolute path. A file a shell command wrote never becomes
+ * a file_change item, but agents are told to link what they make.
+ */
+export function linkedArtifactFiles(text: string): ReadonlyArray<FileChangeRecord> {
+  const paths = new Set<string>();
+  for (const match of text.matchAll(LINK_TARGET)) {
+    let path = (match[1] ?? match[2] ?? "").trim().replace(/^file:\/\//, "");
+    try {
+      path = decodeURI(path);
+    } catch {
+      // Keep the raw target when it isn't valid URI encoding.
+    }
+    if (artifactTypeOf(path) !== null) paths.add(path);
+  }
+  return [...paths].map((path) => ({ path, operation: undefined }));
+}
+
 /**
  * Each run's candidate file changes and the assistant message that ends it, keeping the
  * previous entry for a run whose items did not change so readers skip re-rendering.

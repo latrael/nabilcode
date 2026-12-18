@@ -6,6 +6,7 @@ import {
   artifactTypeOf,
   chatFolderLabel,
   collectRunFileChanges,
+  linkedArtifactFiles,
   shouldAutoOpenArtifact,
 } from "./artifacts.logic";
 
@@ -176,6 +177,24 @@ describe("collectRunFileChanges", () => {
     expect(second.get(RUN)).toBe(first.get(RUN));
     const third = collectRunFileChanges([...items, assistant("a2")], second);
     expect(third.get(RUN)).not.toBe(first.get(RUN));
+  });
+});
+
+describe("linkedArtifactFiles", () => {
+  it("keeps renderable files linked by absolute path, for files a shell command wrote", () => {
+    expect(
+      linkedArtifactFiles(
+        "PDF: [resume](/x/Jane%20Doe%20Resume.pdf), HTML: [page](</x/resume.html>), " +
+          "again: [page](/x/resume.html), home: [c](~/Code/chart.png), " +
+          "code: [app](/x/app.ts), relative: [r](out/chart.png), web: [w](https://a.b/c.pdf), " +
+          "pill: `/x/Report final.docx`, command: `open /x/a.pdf`",
+      ),
+    ).toEqual([
+      { path: "/x/Jane Doe Resume.pdf", operation: undefined },
+      { path: "/x/resume.html", operation: undefined },
+      { path: "~/Code/chart.png", operation: undefined },
+      { path: "/x/Report final.docx", operation: undefined },
+    ]);
   });
 });
 

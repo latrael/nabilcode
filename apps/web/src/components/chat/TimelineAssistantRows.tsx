@@ -43,7 +43,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { vcsEnvironment } from "../../state/vcs";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ArtifactCards } from "../artifacts/ArtifactCard";
-import { artifactsFromFileChanges, type RunFileChanges } from "../artifacts/artifacts.logic";
+import {
+  artifactsFromFileChanges,
+  linkedArtifactFiles,
+  type RunFileChanges,
+} from "../artifacts/artifacts.logic";
 import { useArtifactContext, useRunFileChanges } from "../artifacts/runArtifacts";
 
 const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
@@ -125,6 +129,7 @@ export function AssistantTimelineRow({
       <RunArtifactsSection
         runId={row.message.runId ?? row.projectedItem?.item.runId ?? null}
         itemId={row.projectedItem?.item.id}
+        replyText={messageText}
       />
       {ctx.onOpenTurnDiff ? (
         <AssistantChangedFilesSection
@@ -156,31 +161,45 @@ export function AssistantTimelineRow({
 function RunArtifactsSection({
   runId,
   itemId,
+  replyText,
 }: {
   runId: RunId | null;
   itemId: TurnItemId | undefined;
+  replyText: string;
 }) {
   const ctx = use(TimelineRowCtx);
   const run = useRunFileChanges(ctx.threadRef, runId);
   if (
     runId === null ||
     run === undefined ||
-    run.files.length === 0 ||
+    (run.files.length === 0 && !replyText.includes("](") && !replyText.includes("`")) ||
     itemId === undefined ||
     run.finalAssistantItemId !== itemId
   ) {
     return null;
   }
-  return <RunArtifactCards runId={runId} run={run} />;
+  return <RunArtifactCards runId={runId} run={run} replyText={replyText} />;
 }
 
-function RunArtifactCards({ runId, run }: { runId: RunId; run: RunFileChanges }) {
+function RunArtifactCards({
+  runId,
+  run,
+  replyText,
+}: {
+  runId: RunId;
+  run: RunFileChanges;
+  replyText: string;
+}) {
   const ctx = use(TimelineRowCtx);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const context = useArtifactContext(ctx.threadRef, ctx.workspaceRoot ?? null);
   const threadRef = ctx.threadRef;
   if (threadRef === null || (isWorking && latestRunId === runId)) return null;
-  const artifacts = artifactsFromFileChanges(run.files, runId, context);
+  const artifacts = artifactsFromFileChanges(
+    [...run.files, ...linkedArtifactFiles(replyText)],
+    runId,
+    context,
+  );
   if (artifacts.length === 0) return null;
   return (
     <ArtifactCards
