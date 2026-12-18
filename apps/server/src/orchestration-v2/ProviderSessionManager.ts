@@ -614,11 +614,11 @@ export const layerWithOptions = (
                         externalMcpServers: (agent: string) =>
                           cabinetAgentContext.value.mcpServers({ threadId, projectId, agent }),
                       }),
-                  firstTurnPriming: (tools: boolean) =>
+                  firstTurnPriming: () =>
                     Effect.all([
                       Option.isNone(cabinetAgentContext)
                         ? Effect.undefined
-                        : cabinetAgentContext.value.firstTurnPriming({ projectId, tools }),
+                        : cabinetAgentContext.value.firstTurnPriming(),
                       Option.isNone(teamService)
                         ? Effect.undefined
                         : teamService.value.priming(threadId, providerInstanceId),

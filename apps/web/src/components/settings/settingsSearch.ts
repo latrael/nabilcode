@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { isPowerFeatureCommand, POWER_FEATURE_SETTINGS_PATHS } from "../../powerFeatures.logic";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 import { APP_BASE_NAME } from "~/branding";
@@ -44,7 +45,8 @@ export type SettingsPath =
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
-  | "/settings/archived";
+  | "/settings/archived"
+  | "/settings/advanced";
 
 export type SettingsSearchScope =
   | "environment"
@@ -79,6 +81,7 @@ export interface SettingsSearchItem {
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
+  readonly powerFeatureOnly?: boolean;
 }
 
 export interface SettingsSearchAvailability {
@@ -95,6 +98,8 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
+  /** Undefined keeps power features, so callers that do not know the setting see everything. */
+  readonly showPowerFeatures?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -104,9 +109,9 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
-  "/settings/keybindings": msg("Keybindings"),
+  "/settings/keybindings": msg("Keyboard"),
   "/settings/snap-shot": msg("SnapShots"),
-  "/settings/providers": msg("Providers"),
+  "/settings/providers": msg("Models"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
@@ -125,6 +130,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg("Archive"),
+  "/settings/advanced": msg("Advanced"),
 };
 
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
@@ -175,9 +181,38 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    paths: [
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/about",
+      "/settings/archived",
+      "/settings/advanced",
+    ],
   },
 ];
+
+const SIMPLE_SETTINGS_NAV_PATHS: ReadonlyArray<SettingsPath> = [
+  "/settings/general",
+  "/settings/appearance",
+  "/settings/providers",
+  "/settings/chat",
+  "/settings/voice",
+  "/settings/cabinet",
+  "/settings/keybindings",
+  "/settings/advanced",
+];
+
+/** Pages that live under Advanced when power features are off. */
+export const ADVANCED_LINKED_SETTINGS_PATHS: ReadonlyArray<SettingsPath> =
+  SETTINGS_NAV_GROUPS.flatMap((group) => group.paths).filter(
+    (path) => !SIMPLE_SETTINGS_NAV_PATHS.includes(path) && !POWER_FEATURE_SETTINGS_PATHS.has(path),
+  );
+
+export function settingsNavGroups(showPowerFeatures: boolean): typeof SETTINGS_NAV_GROUPS {
+  return showPowerFeatures
+    ? SETTINGS_NAV_GROUPS
+    : [{ heading: msg("Settings"), headingHidden: true, paths: SIMPLE_SETTINGS_NAV_PATHS }];
+}
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -195,6 +230,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     to: "/settings/keybindings" as const,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
+    ...(isPowerFeatureCommand(command) ? { powerFeatureOnly: true } : {}),
     ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
 });
@@ -322,12 +358,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["library notes memory knowledge connect enable"],
   },
   {
-    id: "cabinet-auto-propose-memories",
-    title: "Auto-propose memories",
+    id: "cabinet-include-profile",
+    title: "Include my profile in new threads",
     to: "/settings/cabinet",
     scope: "environment-defaults",
     environmentOnly: true,
-    searchTerms: ["cabinet memory proposals extract automatic background remember"],
+    searchTerms: ["cabinet profile about me context first turn priming"],
   },
   {
     id: "cabinet-base-url",
@@ -343,7 +379,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/cabinet",
     scope: "environment-defaults",
     environmentOnly: true,
-    searchTerms: ["api key secret agent memory proposals review credential"],
+    searchTerms: ["api key secret agent credential"],
   },
   {
     id: "cabinet-mcp-transport",
@@ -587,6 +623,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Render math",
     to: "/settings/appearance",
     searchTerms: ["latex tex katex equations formulas markdown"],
+  },
+  {
+    id: "show-power-features",
+    title: "Show power features",
+    to: "/settings/advanced",
+    searchTerms: ["advanced team autonomy dashboard board pull requests usage side chat telegram"],
   },
   {
     id: "panel-animations",
@@ -1594,6 +1636,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/labs": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
+  "/settings/advanced": null,
 };
 
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
@@ -1720,7 +1763,9 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
-      (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true),
+      (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+      (availability.showPowerFeatures !== false ||
+        (item.powerFeatureOnly !== true && !POWER_FEATURE_SETTINGS_PATHS.has(item.to))),
   );
 }
 

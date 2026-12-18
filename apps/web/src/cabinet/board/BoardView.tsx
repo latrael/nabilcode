@@ -25,11 +25,13 @@ import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useShownThreadRouteTarget } from "~/hooks/useShownThreadRouteTarget";
 import { cn } from "~/lib/utils";
+import { usePowerFeatures } from "~/powerFeatures";
 import { useProject } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useCabinetItemTitles } from "../data/useCabinet";
 import { MemoryDock } from "../memory/MemoryDock";
 import {
+  applyPreset,
   boardKey,
   canResizeCardWidth,
   DEFAULT_LAYOUT,
@@ -90,7 +92,13 @@ export function BoardView(props: { readonly primary: ReactNode }) {
   const gt = useGT();
   const active = useActiveProjectRef();
   const key = active === null ? null : boardKey(active.environmentId, active.projectId);
-  const layout = useBoardStore(key === null ? selectDefaultLayout : selectBoardLayout(key));
+  const storedLayout = useBoardStore(key === null ? selectDefaultLayout : selectBoardLayout(key));
+  const showPowerFeatures = usePowerFeatures();
+  // Without power features the board stays in focus; the stored layout is left alone.
+  const layout =
+    showPowerFeatures || storedLayout.preset === "focus"
+      ? storedLayout
+      : applyPreset(storedLayout, "focus");
   const boardProject =
     active === null ? null : scopeProjectRef(active.environmentId, active.projectId);
   const project = useProject(boardProject);
@@ -145,7 +153,7 @@ export function BoardView(props: { readonly primary: ReactNode }) {
 
   return (
     <div className="@container/board flex min-h-0 min-w-0 flex-1 flex-col">
-      {active === null ? null : (
+      {active === null || !showPowerFeatures ? null : (
         <BoardPresetBar
           preset={layout.preset}
           onPresetChange={(preset) => useBoardStore.getState().setPreset(key!, preset)}

@@ -22,6 +22,7 @@ import {
   useQuietThreadShell,
 } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { SaveToCabinetButton } from "../../cabinet/SaveToCabinetButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -32,19 +33,55 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
   AssistantAuthorHeader,
-  CompactMessageRow,
-  MESSAGE_ACTIONS_CLASS,
   MESSAGE_HEADING_LEVEL,
+  MessageAuthorHeading,
 } from "./TimelineRowParts";
+import { APP_BASE_NAME } from "~/branding";
+import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { vcsEnvironment } from "../../state/vcs";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { ArtifactCards } from "../artifacts/ArtifactCard";
+import {
+  artifactsFromFileChanges,
+  linkedArtifactFiles,
+  type RunFileChanges,
+} from "../artifacts/artifacts.logic";
+import { useArtifactContext, useRunFileChanges } from "../artifacts/runArtifacts";
 
 const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
 
-export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+/** Names the model that answered; only the first reply of a run carries it. */
+function RunAuthorHeader({ runId }: { runId: RunId | null }) {
   const ctx = use(TimelineRowCtx);
   const thread = useQuietThreadShell(ctx.threadRef);
+  const run =
+    runId !== null ? ctx.runs.find((candidate) => candidate.id === runId) : ctx.runs.at(-1);
+  const providerInstanceId =
+    run?.providerInstanceId ??
+    run?.modelSelection.instanceId ??
+    thread?.modelSelection.instanceId ??
+    thread?.providerInstanceId ??
+    null;
+  const model = run?.modelSelection.model ?? thread?.modelSelection.model ?? null;
+  return (
+    <AssistantAuthorHeader
+      environmentId={ctx.activeThreadEnvironmentId}
+      providerInstanceId={providerInstanceId}
+      model={model}
+    />
+  );
+}
+
+export function AssistantTimelineRow({
+  row,
+  showAuthor,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  showAuthor: boolean;
+}) {
+  const ctx = use(TimelineRowCtx);
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -53,79 +90,122 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : "(empty response)");
-  const runId = row.message.runId ?? row.projectedItem?.item.runId ?? null;
-  const run = runId !== null ? ctx.runs.find((candidate) => candidate.id === runId) : undefined;
-  const providerInstanceId =
-    run?.providerInstanceId ??
-    run?.modelSelection.instanceId ??
-    thread?.modelSelection.instanceId ??
-    thread?.providerInstanceId ??
-    null;
-  const model = run?.modelSelection.model ?? thread?.modelSelection.model ?? null;
 
   return (
-    <>
-      <CompactMessageRow createdAt={row.message.createdAt} timestampFormat={ctx.timestampFormat}>
-        <AssistantAuthorHeader
-          environmentId={ctx.activeThreadEnvironmentId}
-          providerInstanceId={providerInstanceId}
-          model={model}
-        />
-        <div
-          className="contents [&>[data-assistant-citation-source]]:inline"
-          data-thread-find-text="true"
+    <div className="relative min-w-0 px-1 py-0.5">
+      {showAuthor ? (
+        <RunAuthorHeader runId={row.message.runId ?? row.projectedItem?.item.runId ?? null} />
+      ) : (
+        <MessageAuthorHeading>{APP_BASE_NAME}</MessageAuthorHeading>
+      )}
+      <div className="assistant-prose" data-thread-find-text="true">
+        <AssistantCitationSource
+          messageId={row.message.id}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
         >
-          <AssistantCitationSource
-            messageId={row.message.id}
-            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-            itemKey={row.id}
-            request={ctx.citationRequest}
-            listRef={ctx.listRef}
-          >
-            <ChatMarkdown
-              text={messageText}
-              renderInsights
-              cwd={ctx.markdownCwd}
-              agentDirectories={() =>
-                ctx.threadRef && row.projectedItem
-                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                  : []
-              }
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-            />
-          </AssistantCitationSource>
+          <ChatMarkdown
+            text={messageText}
+            renderInsights
+            cwd={ctx.markdownCwd}
+            agentDirectories={() =>
+              ctx.threadRef && row.projectedItem
+                ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                : []
+            }
+            threadRef={ctx.threadRef ?? undefined}
+            isStreaming={Boolean(row.message.streaming)}
+            lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+            skills={ctx.skills}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onRunShellCommand={ctx.onRunShellCommand}
+            onImageExpand={ctx.onImageExpand}
+          />
+        </AssistantCitationSource>
+      </div>
+      <RunArtifactsSection
+        runId={row.message.runId ?? row.projectedItem?.item.runId ?? null}
+        itemId={row.projectedItem?.item.id}
+        replyText={messageText}
+      />
+      {ctx.onOpenTurnDiff ? (
+        <AssistantChangedFilesSection
+          turnSummary={row.assistantTurnDiffSummary}
+          routeThreadKey={ctx.routeThreadKey}
+          resolvedTheme={ctx.resolvedTheme}
+          onOpenTurnDiff={ctx.onOpenTurnDiff}
+        />
+      ) : null}
+      {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
+        <div className="mt-1.5 flex">
+          <AssistantStatusBadge status="interrupted" />
         </div>
-        {ctx.onOpenTurnDiff ? (
-          <AssistantChangedFilesSection
-            turnSummary={row.assistantTurnDiffSummary}
-            routeThreadKey={ctx.routeThreadKey}
-            resolvedTheme={ctx.resolvedTheme}
-            onOpenTurnDiff={ctx.onOpenTurnDiff}
-          />
-        ) : null}
-        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
-          <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
-          </div>
-        ) : null}
-        {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className={MESSAGE_ACTIONS_CLASS}
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
-          />
-        ) : null}
-      </CompactMessageRow>
-    </>
+      ) : null}
+      {row.showAssistantMeta ? (
+        <AssistantMessageMeta
+          className="mt-1.5"
+          projectedItem={row.projectedItem}
+          message={row.message}
+          showCopyButton={row.showAssistantCopyButton}
+          copyStreaming={row.assistantCopyStreaming}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** Artifact cards under the reply that ends a run, once the run is over. */
+function RunArtifactsSection({
+  runId,
+  itemId,
+  replyText,
+}: {
+  runId: RunId | null;
+  itemId: TurnItemId | undefined;
+  replyText: string;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const run = useRunFileChanges(ctx.threadRef, runId);
+  if (
+    runId === null ||
+    run === undefined ||
+    (run.files.length === 0 && !replyText.includes("](") && !replyText.includes("`")) ||
+    itemId === undefined ||
+    run.finalAssistantItemId !== itemId
+  ) {
+    return null;
+  }
+  return <RunArtifactCards runId={runId} run={run} replyText={replyText} />;
+}
+
+function RunArtifactCards({
+  runId,
+  run,
+  replyText,
+}: {
+  runId: RunId;
+  run: RunFileChanges;
+  replyText: string;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const context = useArtifactContext(ctx.threadRef, ctx.workspaceRoot ?? null);
+  const threadRef = ctx.threadRef;
+  if (threadRef === null || (isWorking && latestRunId === runId)) return null;
+  const artifacts = artifactsFromFileChanges(
+    [...run.files, ...linkedArtifactFiles(replyText)],
+    runId,
+    context,
+  );
+  if (artifacts.length === 0) return null;
+  return (
+    <ArtifactCards
+      artifacts={artifacts}
+      onOpen={(artifact) => useRightPanelStore.getState().openFile(threadRef, artifact.path)}
+    />
   );
 }
 
@@ -136,23 +216,12 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const thread = useQuietThreadShell(ctx.threadRef);
-  const latestRun = ctx.runs.at(-1);
-  const providerInstanceId =
-    latestRun?.providerInstanceId ??
-    thread?.modelSelection.instanceId ??
-    thread?.providerInstanceId ??
-    null;
-  const model = latestRun?.modelSelection.model ?? thread?.modelSelection.model ?? null;
 
   return (
-    <CompactMessageRow createdAt={row.createdAt} timestampFormat={ctx.timestampFormat}>
-      <AssistantAuthorHeader
-        environmentId={ctx.activeThreadEnvironmentId}
-        providerInstanceId={providerInstanceId}
-        model={model}
-      />
-      <div className="contents [&>[data-assistant-citation-source]]:inline">
+    <div className="min-w-0 px-1 py-0.5">
+      <RunAuthorHeader runId={null} />
+      {/* Sent messages have no message id; citations name their turn item instead. */}
+      <div className="assistant-prose">
         <AssistantCitationSource
           messageId={MessageId.make(row.id)}
           {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -173,7 +242,7 @@ export function SentMessageTimelineRow({
           />
         </AssistantCitationSource>
       </div>
-    </CompactMessageRow>
+    </div>
   );
 }
 
@@ -258,13 +327,14 @@ function AssistantMessageMeta({
   copyStreaming: boolean;
   alwaysVisible?: boolean;
 }) {
+  const ctx = use(TimelineRowCtx);
   return (
     <div
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         alwaysVisible
           ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 group-hover/compact-message:opacity-100 group-focus-within/compact-message:opacity-100",
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
         className,
       )}
     >
@@ -282,6 +352,16 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming && (
+        <Tooltip>
+          <TooltipTrigger render={<p className="text-xs text-ink-faint tabular-nums" />}>
+            {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat)}
+          </TooltipTrigger>
+          <TooltipPopup>
+            {formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat)}
+          </TooltipPopup>
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -359,7 +439,12 @@ function AssistantCopyButton({
     return null;
   }
 
-  return <MessageCopyButton text={assistantCopyState.text ?? ""} variant="ghost" />;
+  return (
+    <>
+      <MessageCopyButton text={assistantCopyState.text ?? ""} variant="ghost" />
+      <SaveToCabinetButton text={assistantCopyState.text ?? ""} />
+    </>
+  );
 }
 
 export function ProposedPlanTimelineRow({

@@ -74,6 +74,7 @@ import {
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
+import { ArtifactsExpect, gradeArtifacts } from "./artifact-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
   argvForm,
@@ -221,6 +222,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** Documents the agent makes land in this folder under the thread cwd, with person-given names. */
+  artifacts: Schema.optional(ArtifactsExpect),
 });
 
 /**
@@ -1852,6 +1855,22 @@ export const gradeSample = (
       run.stopReason === "end_turn" ? run.finalText : undefined,
       run.cwd,
       worldFiles,
+    ),
+  );
+  checks.push(
+    ...gradeArtifacts(
+      expect.artifacts,
+      {
+        paths: calls.flatMap((call) =>
+          ["Write", "Edit"].includes(call.tool) &&
+          isRecord(call.input) &&
+          typeof call.input.file_path === "string"
+            ? [call.input.file_path]
+            : [],
+        ),
+        shell,
+      },
+      run.cwd ?? "",
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));

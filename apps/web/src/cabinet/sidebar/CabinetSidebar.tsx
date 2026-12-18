@@ -20,9 +20,10 @@ import {
 import { useParams, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { canShareWithGuestAtom } from "~/components/chat/guestShareAvailability";
+import { usePowerFeatures } from "~/powerFeatures";
+import { useCanShareWithGuest } from "~/components/chat/guestShareAvailability";
 import { SidebarChromeFooter, SidebarChromeHeader } from "~/components/sidebar/SidebarChrome";
 import { SidebarFolderDrop } from "~/components/sidebar/SidebarFolderDrop";
 import { useActiveRowReveal, type SidebarRouteReveal } from "~/components/sidebar/routeReveal";
@@ -75,6 +76,7 @@ import { CabinetSidebarHeader } from "./CabinetSidebarHeader";
 import { CabinetTerminalRow } from "./CabinetTerminalRow";
 import { CabinetThreadRow } from "./CabinetThreadRow";
 import { FilesDrawer } from "./FilesDrawer";
+import { SidebarArtifactsRow } from "./SidebarArtifactsRow";
 import {
   folderTerminalKey,
   folderTerminalMembers,
@@ -115,14 +117,15 @@ function ThreadMenuLauncher(props: {
   onStartRename: (threadRef: ScopedThreadRef) => void;
 }) {
   const { request } = props;
-  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(request.threadRef.environmentId));
+  const canShareWithGuest = useCanShareWithGuest(request.threadRef.environmentId);
   // Only a thread of the board's own project, and not the one the board's primary card shows.
   const board = useActiveProjectRef();
   const shell = useQuietThreadShell(request.threadRef);
   const threadKey = scopedThreadKey(request.threadRef);
   const primaryThreadKey = board === null ? null : scopedThreadKey(board.threadRef);
   // Chats from other projects open as cards too; the card shows which project it belongs to.
-  const canOpenInCard = board !== null && shell !== null && threadKey !== primaryThreadKey;
+  const canOpenInCard =
+    usePowerFeatures() && board !== null && shell !== null && threadKey !== primaryThreadKey;
   const { openMenu } = useThreadActionMenu({
     threadRef: request.threadRef,
     projectCwd: request.projectCwd,
@@ -149,24 +152,77 @@ function ThreadMenuLauncher(props: {
   return null;
 }
 
+function SidebarGroupLabel(props: {
+  label: string;
+  addLabel: string;
+  addDisabled?: boolean;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="mx-1.5 flex h-7 items-center justify-between pt-2 pr-1.5 pl-2">
+      <span className="text-xs font-semibold text-sidebar-muted-foreground">{props.label}</span>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={props.addLabel}
+              disabled={props.addDisabled}
+              onClick={props.onAdd}
+            />
+          }
+        >
+          <PlusIcon />
+        </TooltipTrigger>
+        <TooltipPopup>{props.addLabel}</TooltipPopup>
+      </Tooltip>
+    </div>
+  );
+}
+
+function ShowMoreRow(props: {
+  parentKey: string;
+  showingAll: boolean;
+  hidden: number;
+  onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <li>
+      <button
+        type="button"
+        data-sidebar-row={`${props.parentKey}:more`}
+        data-sidebar-parent={props.parentKey}
+        className="mx-1.5 flex h-7 w-[calc(100%-0.75rem)] items-center rounded-lg pl-2.5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
+        onClick={props.onToggle}
+      >
+        {props.showingAll ? gt("Show less") : gt("Show more ({count})", { count: props.hidden })}
+      </button>
+    </li>
+  );
+}
+
 function GeneralSectionHeader(props: {
   rowKey: string;
   expanded: boolean;
   threadCount: number;
   containsActiveThread: boolean;
   newChannelDisabled: boolean;
+  showCount: boolean;
   label: string;
   newChannelLabel: string;
   onToggle: () => void;
   onNewChannel: () => void;
 }) {
   return (
-    <div className="group/general mx-1.5 flex h-[26px] items-center rounded-md hover:bg-sidebar-row-hover">
+    <div className="group/general mx-1.5 flex h-8 items-center rounded-lg hover:bg-sidebar-row-hover">
       <button
         type="button"
         data-sidebar-row={props.rowKey}
         aria-expanded={props.expanded}
-        className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
         onClick={props.onToggle}
       >
         <ChevronRightIcon
@@ -178,7 +234,7 @@ function GeneralSectionHeader(props: {
         />
         <span
           className={cn(
-            "min-w-0 truncate text-2xs font-semibold tracking-wide uppercase",
+            "min-w-0 truncate text-13 font-semibold",
             props.containsActiveThread
               ? "text-sidebar-foreground"
               : "text-sidebar-muted-foreground",
@@ -188,7 +244,7 @@ function GeneralSectionHeader(props: {
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1 pr-1.5">
-        {props.threadCount > 0 ? (
+        {props.showCount && props.threadCount > 0 ? (
           <span className="min-w-4 text-right text-2xs tabular-nums text-sidebar-muted-foreground">
             {props.threadCount}
           </span>
@@ -226,7 +282,7 @@ function ParkedGroupHeader(props: {
       type="button"
       data-sidebar-row={PARKED_ROW_KEY}
       aria-expanded={props.expanded}
-      className="mx-1.5 mt-2 flex h-7 w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-md pl-2 text-left text-10_5 font-semibold tracking-label text-sidebar-muted-foreground uppercase outline-none hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="mx-1.5 mt-2 flex h-7 w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-lg pl-2 text-left text-xs font-semibold text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
       onClick={props.onToggle}
     >
       <ChevronRightIcon
@@ -274,9 +330,8 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
     routeDraftRedirect,
   );
 
-  const [query, setQuery] = useState("");
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const model = useCabinetSidebarModel({ query, routeThreadRef });
+  const power = usePowerFeatures();
+  const model = useCabinetSidebarModel({ routeThreadRef });
   const { routeRowThreadKey } = model;
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey);
 
@@ -460,8 +515,8 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
     direct: boolean,
   ) => {
     const members = folderTerminalMembers(
-      group.memberProjects.filter((member) =>
-        readEnvironmentScope(member.environmentId, AuthTerminalOperateScope),
+      group.memberProjects.filter(
+        (member) => power && readEnvironmentScope(member.environmentId, AuthTerminalOperateScope),
       ),
       model.threads,
     );
@@ -619,13 +674,6 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
       : null;
   })();
 
-  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape" && query !== "") {
-      event.preventDefault();
-      setQuery("");
-    }
-  };
-
   const renderThreadRow = (thread: EnvironmentThreadShell, parentKey: string) => {
     const threadKey = cabinetThreadKey(thread);
     return (
@@ -637,6 +685,7 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
         parentKey={parentKey}
         renaming={renamingKey === threadKey}
         renameLabel={gt("Thread title")}
+        showMemory={power}
         revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
         onNavigate={navigateToThread}
         onContextMenu={handleThreadContextMenu}
@@ -646,21 +695,29 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
     );
   };
 
-  const normalizedQuery = query.trim().toLowerCase();
   // A closed folder still shows the open terminal, like the open thread.
   const sectionTerminals = (group: SidebarProjectSnapshot, expanded: boolean) =>
-    folderTerminals.filter(
-      (entry) =>
-        group.memberProjectRefs.some(
-          (ref) => ref.environmentId === entry.environmentId && ref.projectId === entry.projectId,
-        ) &&
-        (expanded || folderTerminalKey(entry) === routeTerminalKey) &&
-        (normalizedQuery === "" || entry.name.toLowerCase().includes(normalizedQuery)),
-    );
+    power
+      ? folderTerminals.filter(
+          (entry) =>
+            group.memberProjectRefs.some(
+              (ref) =>
+                ref.environmentId === entry.environmentId && ref.projectId === entry.projectId,
+            ) &&
+            (expanded || folderTerminalKey(entry) === routeTerminalKey),
+        )
+      : [];
 
+  const searchShortcut = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
+  const closeMobileSidebar = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+
+  // Browsers reserve mod+n, so only the desktop app prefers it.
+  const newThreadOptions = isElectron ? { preferredKey: "n" } : undefined;
   const keybindingLabel =
-    shortcutLabelForCommand(keybindings, "chat.new") ??
-    shortcutLabelForCommand(keybindings, "chat.newLocal");
+    shortcutLabelForCommand(keybindings, "chat.new", newThreadOptions) ??
+    shortcutLabelForCommand(keybindings, "chat.newLocal", newThreadOptions);
 
   return (
     <SidebarFolderDrop>
@@ -668,25 +725,22 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
       <SidebarContent
         fixedHeader={
           <CabinetSidebarHeader
-            ingestTarget={drawerTarget}
-            hasProjects={model.projectGroups.length > 0}
+            showBrand={!power}
+            isElectron={isElectron}
+            ingestTarget={power ? drawerTarget : null}
             newThreadDisabled={projects.length === 0}
-            newThreadLabel={
-              keybindingLabel
-                ? gt("New thread ({shortcut})", { shortcut: keybindingLabel })
-                : gt("New thread")
-            }
-            searchInputRef={searchInputRef}
-            query={query}
-            onQueryChange={setQuery}
-            onSearchKeyDown={handleSearchKeyDown}
-            onNewProject={() => openCommandPalette({ open: "add-project" })}
+            newThreadShortcut={keybindingLabel}
+            searchShortcut={searchShortcut}
             onNewThread={handleNewThreadClick}
+            onSearch={() => {
+              closeMobileSidebar();
+              openCommandPalette();
+            }}
           />
         }
       >
         <div ref={attachSidebarTree} className="flex flex-col gap-0.5 pb-2" role="presentation">
-          {model.pinned.length > 0 ? (
+          {model.pinned.length > 0 && power ? (
             <section
               data-testid="cabinet-pinned"
               aria-label={gt("Pinned")}
@@ -699,7 +753,7 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
                     <CabinetPinnedCard
                       key={threadKey}
                       thread={thread}
-                      projectName={group.isScratch ? gt("General") : group.displayName}
+                      projectName={group.isScratch ? gt("Chats") : group.displayName}
                       selected={routeRowThreadKey === threadKey}
                       jumpLabel={jumpLabelByKey.get(threadKey) ?? null}
                       parentKey={PINNED_ROW_KEY}
@@ -716,32 +770,57 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
               </ul>
             </section>
           ) : null}
-          {normalizedQuery === "" || model.generalSection.threads.length > 0 ? (
-            <div data-testid="cabinet-general-section" className="pb-1">
-              <GeneralSectionHeader
-                rowKey={model.generalSection.key}
-                expanded={model.generalSection.expanded}
-                threadCount={model.generalSection.threadCount}
-                containsActiveThread={model.generalSection.threads.some(
-                  (thread) => cabinetThreadKey(thread) === routeRowThreadKey,
-                )}
-                newChannelDisabled={
-                  model.generalSection.group === null && generalTargetEnvironmentId === null
-                }
-                label={gt("GENERAL")}
-                newChannelLabel={gt("New general channel")}
-                onToggle={model.toggleGeneral}
-                onNewChannel={startGeneralChannel}
-              />
-              {model.generalSection.threads.length > 0 ? (
-                <ul className="flex flex-col gap-px">
-                  {model.generalSection.threads.map((thread) =>
-                    renderThreadRow(thread, model.generalSection.key),
-                  )}
-                </ul>
-              ) : null}
+          {model.pinned.length > 0 && !power ? (
+            <div data-testid="cabinet-pinned" className="pb-1">
+              <div className="mx-1.5 flex h-7 items-center pt-2 pl-2 text-xs font-semibold text-sidebar-muted-foreground">
+                {gt("Pinned")}
+              </div>
+              <ul className="flex flex-col gap-px">
+                {model.pinned.map(({ thread }) => renderThreadRow(thread, PINNED_ROW_KEY))}
+              </ul>
             </div>
           ) : null}
+          <div data-testid="cabinet-general-section" className="pb-1">
+            <GeneralSectionHeader
+              rowKey={model.generalSection.key}
+              expanded={model.generalSection.expanded}
+              threadCount={model.generalSection.threadCount}
+              showCount={power}
+              containsActiveThread={model.generalSection.threads.some(
+                (thread) => cabinetThreadKey(thread) === routeRowThreadKey,
+              )}
+              newChannelDisabled={
+                model.generalSection.group === null && generalTargetEnvironmentId === null
+              }
+              label={gt("Chats")}
+              newChannelLabel={gt("New chat")}
+              onToggle={model.toggleGeneral}
+              onNewChannel={startGeneralChannel}
+            />
+            {model.generalSection.threads.length > 0 ? (
+              <ul className="flex flex-col gap-px">
+                {model.generalSection.threads.map((thread) =>
+                  renderThreadRow(thread, model.generalSection.key),
+                )}
+                {model.generalSection.more ? (
+                  <ShowMoreRow
+                    parentKey={model.generalSection.key}
+                    showingAll={model.generalSection.more.showingAll}
+                    hidden={model.generalSection.more.hidden}
+                    onToggle={() => model.toggleShowAll(model.generalSection.key)}
+                  />
+                ) : null}
+              </ul>
+            ) : null}
+          </div>
+          <SidebarGroupLabel
+            label={gt("Projects")}
+            addLabel={gt("Add project")}
+            onAdd={() => {
+              closeMobileSidebar();
+              openCommandPalette({ open: "add-project" });
+            }}
+          />
           {model.sections.map((section) => {
             const terminals = sectionTerminals(section.group, section.expanded);
             return (
@@ -756,6 +835,7 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
                     ) || terminals.some((entry) => folderTerminalKey(entry) === routeTerminalKey)
                   }
                   canPin={canPinProjectGroup(section.group)}
+                  power={power}
                   onToggle={model.toggleProject}
                   onNewThread={startThreadInProject}
                   onOpenMenu={openProjectMenu}
@@ -763,10 +843,18 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
                   onTogglePin={toggleProjectGroupPin}
                 />
                 {terminals.length > 0 || section.threads.length > 0 ? (
-                  <ul className="flex flex-col gap-px">
+                  <ul className="flex flex-col gap-px pl-3">
                     {section.threads.map((thread) =>
                       renderThreadRow(thread, section.group.projectKey),
                     )}
+                    {section.more ? (
+                      <ShowMoreRow
+                        parentKey={section.group.projectKey}
+                        showingAll={section.more.showingAll}
+                        hidden={section.more.hidden}
+                        onToggle={() => model.toggleShowAll(section.group.projectKey)}
+                      />
+                    ) : null}
                     {terminals.map((entry) => {
                       const terminalKey = folderTerminalKey(entry);
                       return (
@@ -788,12 +876,12 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
               </div>
             );
           })}
-          {model.sections.length === 0 &&
-          (normalizedQuery === "" || model.generalSection.threads.length === 0) ? (
+          {model.sections.length === 0 ? (
             <p className="px-4 py-3 text-xs text-sidebar-muted-foreground">
-              {query.trim() ? gt("No matching threads.") : gt("No projects yet.")}
+              {gt("No projects yet.")}
             </p>
           ) : null}
+          <SidebarArtifactsRow onNavigate={closeMobileSidebar} />
           {model.parkedCount > 0 ? (
             <div data-testid="cabinet-parked">
               <ParkedGroupHeader
@@ -809,7 +897,7 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
               {model.hiddenSettledCount > 0 ? (
                 <button
                   type="button"
-                  className="mx-1.5 mt-0.5 flex h-7 w-[calc(100%-0.75rem)] items-center rounded-md pl-7 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
+                  className="mx-1.5 mt-0.5 flex h-7 w-[calc(100%-0.75rem)] items-center rounded-lg pl-2.5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
                   onClick={model.showMoreSettled}
                 >
                   {model.settledLoading ? gt("Loading") : gt("Show more")}
@@ -819,7 +907,7 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
           ) : null}
         </div>
       </SidebarContent>
-      <FilesDrawer target={drawerTarget} />
+      {power ? <FilesDrawer target={drawerTarget} /> : null}
       <SidebarChromeFooter />
       {menuRequest ? (
         <ThreadMenuLauncher

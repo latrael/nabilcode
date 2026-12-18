@@ -42,6 +42,7 @@ import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { APP_BASE_NAME } from "~/branding";
+import { usePowerFeatures } from "~/powerFeatures";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -416,6 +417,7 @@ function QueuedMessage(props: {
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
+  const showPowerFeatures = usePowerFeatures();
   const senderThreadId = props.message?.senderThreadId;
   // A linked environment's agent sent it from a thread there.
   const senderRef =
@@ -530,7 +532,7 @@ function QueuedMessage(props: {
                 Open thread
               </InlineButton>
             ) : null}
-            {scheduledTaskId ? (
+            {scheduledTaskId && showPowerFeatures ? (
               <InlineButton
                 tone="muted"
                 render={

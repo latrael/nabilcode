@@ -24,11 +24,13 @@ import { useDelegatedUnderParent, useQuietThreadShells, useServerConfigs } from 
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { resolveProjectExpanded, useUiStateStore } from "~/uiStateStore";
 import { pinnedThreadCards } from "./pinnedThreads.logic";
+import { limitThreadList } from "./threadListLimit.logic";
 
 const PARKED_EXPANDED_KEY = "nabilinc:sidebar:parked-expanded";
 const GENERAL_SECTION_KEY = "general";
 const SETTLED_PAGE_COUNT = 25;
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+const NO_KEYS: ReadonlySet<string> = new Set();
 
 export const cabinetThreadKey = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -44,19 +46,15 @@ function partitionThreads(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly configLoaded: (thread: EnvironmentThreadShell) => boolean;
-  readonly query: string;
   readonly clockKey: string;
 }) {
   const now = new Date().toISOString();
-  const rawQuery = input.query.trim().toLowerCase();
-  const query = rawQuery.startsWith("#") ? rawQuery.slice(1) : rawQuery;
   const visible = filterSidebarV2VisibleThreads(input.threads, null, input.delegatedUnderParent);
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
   const settled: EnvironmentThreadShell[] = [];
   for (const thread of visible) {
-    if (query !== "" && !thread.title.toLowerCase().includes(query)) continue;
     const configLoaded = input.configLoaded(thread);
     const section = resolveSidebarThreadSection({
       snoozed: configLoaded && effectiveSnoozed(thread, { now }),
@@ -87,12 +85,8 @@ function partitionThreads(input: {
 }
 
 /** Pinned cards, projects with their threads, then one Settled and snoozed group, in render order. */
-export function useCabinetSidebarModel(input: {
-  readonly query: string;
-  readonly routeThreadRef: ScopedThreadRef | null;
-}) {
-  const { query, routeThreadRef } = input;
-  const isSearching = query.trim().length > 0;
+export function useCabinetSidebarModel(input: { readonly routeThreadRef: ScopedThreadRef | null }) {
+  const { routeThreadRef } = input;
   const projectGroups = useSidebarProjectGroups();
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
@@ -121,15 +115,15 @@ export function useCabinetSidebarModel(input: {
     Schema.Boolean,
   );
   const [settledVisibleCount, setSettledVisibleCount] = useState(SETTLED_PAGE_COUNT);
+  const [showAllKeys, setShowAllKeys] = useState(NO_KEYS);
 
   const partition = partitionThreads({
     threads,
     delegatedUnderParent,
     configLoaded: (thread) => serverConfigs.has(thread.environmentId),
-    query,
     clockKey: `${nowMinute}:${snoozeWakeClock}`,
   });
-  const showParked = parkedExpanded || isSearching;
+  const showParked = parkedExpanded;
   const olderSettledShelf = useOlderSettledShelf({
     scopes: [...serverConfigs.keys()].map((environmentId) => ({ environmentId, projectIds: null })),
     expanded: showParked,
@@ -137,9 +131,8 @@ export function useCabinetSidebarModel(input: {
   });
   const listedSettled = partition.settled.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
-  const settledCount = isSearching
-    ? partition.settled.length
-    : partition.settled.length + olderSettledShelf.unloadedCount(partition.visible);
+  const settledCount =
+    partition.settled.length + olderSettledShelf.unloadedCount(partition.visible);
   const shownSettled = (() => {
     const shown = listedSettled.slice(0, settledVisibleCount);
     if (
@@ -169,16 +162,27 @@ export function useCabinetSidebarModel(input: {
     ? (groupSidebarThreadsByProject([scratchGroup], partition.projectThreads, () => true)[0]
         ?.threads ?? EMPTY_THREADS)
     : EMPTY_THREADS;
-  const generalExpanded =
-    isSearching || resolveProjectExpanded(projectExpandedById, generalExpansionKeys);
+  // Only the first few threads of a long list show; the open thread always does.
+  const limitList = (key: string, listed: readonly EnvironmentThreadShell[]) => {
+    const showingAll = showAllKeys.has(key);
+    const { shown, canToggle } = limitThreadList(listed, {
+      showAll: showingAll,
+      keep: (thread) => cabinetThreadKey(thread) === routeRowThreadKey,
+    });
+    return { shown, more: canToggle ? { showingAll, hidden: listed.length - shown.length } : null };
+  };
+  const generalExpanded = resolveProjectExpanded(projectExpandedById, generalExpansionKeys);
+  const generalKey = scratchGroup?.projectKey ?? GENERAL_SECTION_KEY;
+  const generalLimited = limitList(generalKey, generalThreadsAll);
   const generalSection = {
-    key: scratchGroup?.projectKey ?? GENERAL_SECTION_KEY,
+    key: generalKey,
     group: scratchGroup,
     expanded: generalExpanded,
     threadCount: generalThreadsAll.length,
     threads: generalExpanded
-      ? generalThreadsAll
+      ? generalLimited.shown
       : routeThreadOnly(generalThreadsAll, routeRowThreadKey),
+    more: generalExpanded ? generalLimited.more : null,
   };
 
   const shownGroups = projectGroups.filter((group) => !group.isScratch && !group.archived);
@@ -191,17 +195,17 @@ export function useCabinetSidebarModel(input: {
   const sections = groupSidebarThreadsByProject(
     shownGroups,
     partition.projectThreads,
-    // While filtering, projects with no match would only be noise.
-    () => !isSearching,
+    () => true,
   ).map(({ group, threads: projectThreads }) => {
-    const expanded =
-      isSearching || resolveProjectExpanded(projectExpandedById, sidebarFolderExpansionKeys(group));
+    const expanded = resolveProjectExpanded(projectExpandedById, sidebarFolderExpansionKeys(group));
+    const limited = limitList(group.projectKey, projectThreads);
     return {
       group,
       expanded,
       threadCount: projectThreads.length,
       // A closed project still shows the open thread.
-      threads: expanded ? projectThreads : routeThreadOnly(projectThreads, routeRowThreadKey),
+      threads: expanded ? limited.shown : routeThreadOnly(projectThreads, routeRowThreadKey),
+      more: expanded ? limited.more : null,
     };
   });
 
@@ -226,6 +230,12 @@ export function useCabinetSidebarModel(input: {
     hiddenSettledCount: showParked ? Math.max(0, settledCount - shownSettled.length) : 0,
     settledLoading: olderSettledShelf.loading,
     showMoreSettled: () => setSettledVisibleCount((count) => count + SETTLED_PAGE_COUNT),
+    toggleShowAll: (key: string) =>
+      setShowAllKeys((keys) => {
+        const next = new Set(keys);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
     toggleGeneral: () => {
       setProjectExpanded(
         generalExpansionKeys,

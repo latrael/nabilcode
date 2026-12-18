@@ -1386,15 +1386,14 @@ export function planComposerTurn(input: {
 }
 
 /**
- * A message that addresses no model is a note: it joins the channel and starts no run. Anything
- * that talks to an agent that is already working, or runs a command, still goes out as a turn.
+ * In Note mode a message is a note: it joins the thread and starts no run. A slash command, a
+ * group send, or anything that answers an agent (an approval, a reply, a fresh session) still
+ * goes out as a turn.
  */
 export function shouldPostComposerNote(input: {
-  readonly mentionsModel: boolean;
+  readonly noteMode: boolean;
   readonly multipleModels: boolean;
   readonly messageText: string;
-  readonly phase: SessionPhase;
-  readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
   /** The next message starts a new provider session, which only a turn can do. */
   readonly freshContext: boolean;
@@ -1405,18 +1404,17 @@ export function shouldPostComposerNote(input: {
   /** The send would create the thread's worktree, which a note would skip. */
   readonly createsWorktree: boolean;
 }): boolean {
-  return !(
-    input.mentionsModel ||
-    input.multipleModels ||
-    input.messageText.trimStart().startsWith("/") ||
-    input.phase === "running" ||
-    input.phase === "connecting" ||
-    input.dispatchMode !== "auto" ||
-    input.submissionIntent !== "foreground" ||
-    input.freshContext ||
-    input.answersApproval ||
-    input.targetsAgentOutput ||
-    input.createsWorktree
+  return (
+    input.noteMode &&
+    !(
+      input.multipleModels ||
+      input.messageText.trimStart().startsWith("/") ||
+      input.submissionIntent !== "foreground" ||
+      input.freshContext ||
+      input.answersApproval ||
+      input.targetsAgentOutput ||
+      input.createsWorktree
+    )
   );
 }
 

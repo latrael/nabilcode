@@ -89,6 +89,10 @@ export function CabinetThreadStatusDot(props: ReturnType<typeof cabinetThreadSta
   );
 }
 
+export function ThreadMemoryBadge({ thread }: { thread: EnvironmentThreadShell }) {
+  return <MemoryBadge count={useThreadProposalCount(thread.environmentId, thread.id)} />;
+}
+
 export const CabinetThreadRow = memo(function CabinetThreadRow(props: {
   thread: EnvironmentThreadShell;
   selected: boolean;
@@ -97,6 +101,8 @@ export const CabinetThreadRow = memo(function CabinetThreadRow(props: {
   parentKey: string;
   renaming: boolean;
   renameLabel: string;
+  /** Power features only: the pending-memory count. */
+  showMemory: boolean;
   revealRef?: ((node: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
   onNavigate: (threadRef: ScopedThreadRef) => void;
   onContextMenu: (thread: EnvironmentThreadShell, position: { x: number; y: number }) => void;
@@ -108,22 +114,15 @@ export const CabinetThreadRow = memo(function CabinetThreadRow(props: {
   const threadKey = scopedThreadKey(threadRef);
   const threadStatus = useCabinetThreadStatus(thread);
   const { unread } = threadStatus;
-  const proposalCount = useThreadProposalCount(thread.environmentId, thread.id);
   const displayTitle = thread.title.replace(/^#+\s*/, "") || thread.title;
   const rowClass = cn(
-    "mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 h-7 items-center gap-1.75 rounded-md px-2.5 py-0 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
+    "mx-1.5 flex h-8 w-[calc(100%-0.75rem)] min-w-0 items-center gap-2 rounded-lg px-2.5 py-0 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
     selected
       ? "bg-sidebar-row-selected font-semibold text-sidebar-foreground ring-1 ring-inset ring-sidebar-foreground/8"
       : "hover:bg-sidebar-row-hover",
   );
   const body = (
     <>
-      <span
-        aria-hidden
-        className="w-3 shrink-0 text-center text-13 text-sidebar-muted-foreground/70"
-      >
-        #
-      </span>
       {renaming ? (
         <RenameInput
           initialTitle={thread.title}
@@ -144,7 +143,7 @@ export const CabinetThreadRow = memo(function CabinetThreadRow(props: {
         </span>
       )}
       <CabinetThreadStatusDot {...threadStatus} />
-      <MemoryBadge count={proposalCount} />
+      {props.showMemory ? <ThreadMemoryBadge thread={thread} /> : null}
       {jumpLabel ? (
         <Kbd aria-hidden data-jump-hint>
           {jumpLabel}

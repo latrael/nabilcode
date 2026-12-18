@@ -32,6 +32,8 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
@@ -225,6 +227,12 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
   environmentQuery.data = { tasks: scheduledTasks };
 }
 
+/** The minimap and automation links sit behind Settings > Power features. */
+function enablePowerFeatures(): Disposable {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showPowerFeatures: true });
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+}
+
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
@@ -372,7 +380,7 @@ describe("MessagesTimeline work rows", () => {
         {...props}
         timelineEntries={[
           ...entries,
-          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "streamed"),
+          message("Streamed reply\n\n".repeat(20), { role: "assistant", runId }, "streamed"),
         ]}
       />,
     );
@@ -604,11 +612,12 @@ describe("MessagesTimeline messages", () => {
 
   it("disables the minimap's next turn button at the bottom of the thread", async () => {
     setup();
+    using _power = enablePowerFeatures();
     const props = baseProps();
     const entries = Array.from({ length: 16 }, (_, index) => [
       message(`Question ${index}`, {}, `user-${index}`),
       message(
-        `Answer ${index}\n\n${"More detail.\n\n".repeat(6)}`,
+        `Answer ${index}\n\n${"More detail.\n\n".repeat(2)}`,
         { role: "assistant" },
         `assistant-${index}`,
       ),
@@ -674,6 +683,7 @@ describe("MessagesTimeline messages", () => {
 
   it("enables the minimap's next turn button on a thread restored above its bottom", async () => {
     setup();
+    using _power = enablePowerFeatures();
     const base = baseProps();
     const turns = (prefix: string) =>
       Array.from({ length: 16 }, (_, index) => [
@@ -809,6 +819,7 @@ describe("MessagesTimeline messages", () => {
   });
 
   it("steps the minimap's next turn past two adjacent user messages", async () => {
+    using _power = enablePowerFeatures();
     const props = baseProps();
     const reply = (id: string) => message("Reply.\n\n".repeat(120), { role: "assistant" }, id);
     const userIds = ["turn-0", "turn-1", "turn-2", "pair-a", "pair-b", "turn-3", "turn-4"];
@@ -1328,6 +1339,7 @@ describe("MessagesTimeline citations", () => {
 describe("MessagesTimeline automation prompts", () => {
   it("folds an automation prompt under its task title", async () => {
     setup({ scheduledTasks: [{ id: TASK_ID, title: "Nightly triage" }] });
+    using _power = enablePowerFeatures();
     await using screen = await renderTimeline([
       message(AUTOMATION_PROMPT, { scheduledTaskId: TASK_ID }),
     ]);
@@ -1359,7 +1371,7 @@ describe("MessagesTimeline automation prompts", () => {
     expect(screen.buttons(/^Automation/)).toHaveLength(0);
     expect(screen.text()).toContain("Label every new issue and close duplicates.");
     expect(collectThreadFindRanges(screen.container, "you")).toHaveLength(0);
-    expect(screen.container.querySelectorAll("[data-chat-day-divider]")).toHaveLength(1);
+    expect(screen.container.querySelectorAll("[data-chat-day-divider]")).toHaveLength(0);
   });
 
   it("reveals a find match beyond the folded automation prompt's initial viewport", async () => {

@@ -7,6 +7,9 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { ensureClientSettingsHydrated } from "../hooks/useSettings";
+import { arePowerFeaturesEnabled } from "../powerFeatures";
+import { isPowerFeaturePath } from "../powerFeatures.logic";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -35,6 +38,15 @@ export const Route = createFileRoute("/_chat")({
       context.authGateState.status !== "hosted-static"
     ) {
       throw redirect({ to: "/pair", replace: true });
+    }
+    if (isPowerFeaturePath(location.pathname)) {
+      await ensureClientSettingsHydrated().catch(() => undefined);
+      if (!arePowerFeaturesEnabled()) {
+        throw redirect({
+          to: location.pathname.startsWith("/settings/") ? "/settings/general" : "/",
+          replace: true,
+        });
+      }
     }
     return { appModalPage: isAppModalPage(location.pathname) };
   },

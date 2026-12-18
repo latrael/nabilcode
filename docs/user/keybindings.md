@@ -27,6 +27,9 @@ When a thread has queued messages, `mod+Shift+Enter` sends the first one as a st
 while a turn is running, or as a new turn when the thread is stopped. Change it under
 **Queue: Send First Queued Message** in Keybindings.
 
+`mod+shift+n` switches the composer between Ask and Note. A note stays in the
+thread for you and starts no turn; the next model you ask sees it as context.
+
 Use `mod+shift+m` to choose a model and `mod+shift+h` to choose a host.
 To step a new thread to the next machine instead of opening the menu, bind
 **Composer: Cycle Host** in Keybindings. It has no default shortcut.
@@ -185,8 +188,10 @@ field gets its own undo back. Terminals always keep their native shortcut.
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
+`chat.new` (`mod+n`) starts a new thread. `mod+k` opens the command palette and `mod+b` hides or shows the sidebar.
+
 `chat.new` may ask you to choose a project when there is more than one.
-`chat.newLocal` skips that chooser. Both use your
+`chat.newLocal` (`mod+alt+shift+n`) skips that chooser. Both use your
 [new-thread defaults](./thread-sidebar.md#start-a-thread). `chat.newWithoutProject`
 (`mod+alt+n`) starts a thread [without a project](./thread-sidebar.md#start-without-a-project).
 

@@ -1319,11 +1319,9 @@ describe("deriveTimelineWorking", () => {
 
 describe("shouldPostComposerNote", () => {
   const plain = {
-    mentionsModel: false,
+    noteMode: true,
     multipleModels: false,
     messageText: "remember to check the logs",
-    phase: "ready" as const,
-    dispatchMode: "auto" as const,
     submissionIntent: "foreground" as const,
     freshContext: false,
     answersApproval: false,
@@ -1332,14 +1330,10 @@ describe("shouldPostComposerNote", () => {
   };
 
   it.each([
-    ["a plain message", {}, true],
-    ["a plain message while disconnected", { phase: "disconnected" as const }, true],
-    ["an @mention", { mentionsModel: true }, false],
+    ["a plain message in Note mode", {}, true],
+    ["a plain message in Ask mode", { noteMode: false }, false],
     ["a multi-model draft", { multipleModels: true }, false],
     ["a slash command", { messageText: "  /compact" }, false],
-    ["a message to a running agent", { phase: "running" as const }, false],
-    ["a message while connecting", { phase: "connecting" as const }, false],
-    ["an explicit queue", { dispatchMode: "queue" as const }, false],
     ["a background start", { submissionIntent: "background" as const }, false],
     ["the first message of a fresh session", { freshContext: true }, false],
     ["an approval redirect", { answersApproval: true }, false],

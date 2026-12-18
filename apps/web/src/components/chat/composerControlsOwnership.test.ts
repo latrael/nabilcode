@@ -9,34 +9,31 @@ const base = {
 };
 
 describe("resolveComposerControlsOwnership", () => {
-  it("hides the chip at the default and lets the model picker answer composer.mode", () => {
-    const result = resolveComposerControlsOwnership(base);
-    expect(result).toMatchObject({
+  it("hides the chip at the default and lets the overflow menu answer composer.mode", () => {
+    expect(resolveComposerControlsOwnership(base)).toMatchObject({
       accessDisplay: "hidden",
       showModeBlock: false,
-      hiddenBlockIds: [],
-      pickerOwnsModeShortcut: true,
+      hiddenBlockCount: 0,
+      overflowOwnsModeShortcut: true,
     });
   });
 
   it("shows a labelled chip that owns composer.mode when the mode differs", () => {
-    const result = resolveComposerControlsOwnership({ ...base, matchesDefault: false });
-    expect(result).toMatchObject({
+    expect(resolveComposerControlsOwnership({ ...base, matchesDefault: false })).toMatchObject({
       accessDisplay: "label",
       showModeBlock: true,
-      pickerOwnsModeShortcut: false,
+      overflowOwnsModeShortcut: false,
     });
   });
 
-  it("gives an overflowed chip's Permissions to the overflow menu", () => {
+  it("gives a hidden chip's composer.mode back to the overflow menu", () => {
     const result = resolveComposerControlsOwnership({
       ...base,
       matchesDefault: false,
       measuredHiddenBlockCount: 1,
     });
-    expect(result.hiddenBlockIds).toEqual(["mode"]);
-    expect(result.overflowShowsPermissions).toBe(true);
-    expect(result.pickerOwnsModeShortcut).toBe(false);
+    expect(result.hiddenBlockCount).toBe(1);
+    expect(result.overflowOwnsModeShortcut).toBe(true);
   });
 
   it("shows the non-default chip as an icon in the compacted row", () => {

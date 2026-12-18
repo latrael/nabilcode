@@ -104,6 +104,8 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { APP_BASE_NAME } from "~/branding";
+import { usePowerFeatures } from "../powerFeatures";
+import { ArtifactPaneActions } from "./artifacts/ArtifactPaneActions";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -306,6 +308,19 @@ function SurfaceMenuItem(props: {
   return <DisabledReasonTooltip reason={props.disabledReason} trigger={item} />;
 }
 
+const POWER_SURFACE_LABELS: ReadonlySet<string> = new Set([
+  "Pull request",
+  "Linked pull requests",
+  "Side chat",
+]);
+
+function usePowerSurfaceFilter<T extends { readonly label: string }>(actions: readonly T[]) {
+  const showPowerFeatures = usePowerFeatures();
+  return showPowerFeatures
+    ? actions
+    : actions.filter((action) => !POWER_SURFACE_LABELS.has(action.label));
+}
+
 function RightPanelEmptyState(props: {
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -328,7 +343,7 @@ function RightPanelEmptyState(props: {
 }) {
   const [highlight, setHighlight] = useState(-1);
 
-  const actions = [
+  const allActions = [
     {
       label: "Browser",
       icon: Globe2,
@@ -391,6 +406,7 @@ function RightPanelEmptyState(props: {
         ]
       : []),
   ] as const;
+  const actions = usePowerSurfaceFilter(allActions);
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -934,11 +950,11 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "cursor-pointer group/tab flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab flex h-7 max-w-44 shrink-0 items-center gap-1 rounded-lg pr-2.5 pl-2 text-13",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          ? "bg-paper font-semibold text-ink ring-1 ring-line ring-inset"
+          : "text-ink-muted hover:bg-paper/60 hover:text-ink",
         isDragging && "relative z-10",
       )}
     >
@@ -1014,7 +1030,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
+  const allAddSurfaceActions = [
     {
       label: "Browser",
       icon: Globe2,
@@ -1076,6 +1092,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+  const addSurfaceActions = usePowerSurfaceFilter(allAddSurfaceActions);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
@@ -1247,7 +1264,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     >
       <div
         className={cn(
-          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
+          "flex h-[max(3.25rem,var(--workspace-topbar-height))] min-h-[max(3.25rem,var(--workspace-topbar-height))] shrink-0 items-center gap-1 pl-2",
           props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
@@ -1422,6 +1439,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
               <TooltipPopup>Scroll tabs right</TooltipPopup>
             </Tooltip>
           </div>
+        ) : null}
+        {focusedSurface?.kind === "file" &&
+        focusedSurface.attachment === undefined &&
+        props.environmentId !== null &&
+        props.open !== false ? (
+          <ArtifactPaneActions
+            environmentId={props.environmentId}
+            path={focusedSurface.relativePath}
+            onCopyPath={() => props.onCopyFilePath(focusedSurface.relativePath)}
+          />
         ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (

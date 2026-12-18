@@ -412,7 +412,12 @@ function makeLocalCommandHarness(input: {
   readonly previousNativeSession?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
   /** Runless notes in the thread; a delivered one already reached this native session. */
-  readonly notes?: ReadonlyArray<{ readonly text: string; readonly delivered?: boolean }>;
+  readonly notes?: ReadonlyArray<{
+    readonly text: string;
+    readonly delivered?: boolean;
+    /** Delivered only to an earlier provider's session, as before a provider switch. */
+    readonly deliveredToOtherProvider?: boolean;
+  }>;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
   readonly ensureThreadFailure?: unknown;
@@ -920,7 +925,10 @@ function makeLocalCommandHarness(input: {
       turnItems: noteItems,
       contextHandoffs: [
         ...projection.contextHandoffs,
-        ...(noteItems.some((_, index) => input.notes![index]!.delivered)
+        ...(noteItems.some(
+          (_, index) =>
+            input.notes![index]!.delivered || input.notes![index]!.deliveredToOtherProvider,
+        )
           ? [
               {
                 id: ContextHandoffId.make("delivered-notes"),
@@ -928,7 +936,11 @@ function makeLocalCommandHarness(input: {
                 threadId,
                 targetRunId: RunId.make("earlier-run"),
                 fromProviderThreadIds: [],
-                toProviderThreadId: providerThreadId,
+                toProviderThreadId: noteItems.some(
+                  (_, index) => input.notes![index]!.deliveredToOtherProvider,
+                )
+                  ? oldProviderThreadId
+                  : providerThreadId,
                 coveredRunOrdinals: { from: 1, to: 1 },
                 strategy: "delta_since_target_last_seen" as const,
                 status: "ready" as const,
@@ -941,7 +953,11 @@ function makeLocalCommandHarness(input: {
                   nativeThreadId: "side-chat-native",
                   status: "inline" as const,
                   itemIds: noteItems
-                    .filter((_, index) => input.notes![index]!.delivered)
+                    .filter(
+                      (_, index) =>
+                        input.notes![index]!.delivered ||
+                        input.notes![index]!.deliveredToOtherProvider,
+                    )
                     .map((item) => item.id),
                 },
               },
@@ -2347,6 +2363,12 @@ effectIt.effect.each([
     included: ["NOTE_TWO"],
   },
   {
+    label: "hands a note an earlier provider's session received to a switched-to provider",
+    notes: [{ text: "NOTE_ONE", deliveredToOtherProvider: true }, { text: "NOTE_TWO" }],
+    freshContext: false,
+    included: ["NOTE_ONE", "NOTE_TWO"],
+  },
+  {
     label: "leaves notes out of a fresh-context run",
     notes: [{ text: "NOTE_ONE" }],
     freshContext: true,
@@ -2378,6 +2400,10 @@ effectIt.effect.each([
       expect(sent.includes(text)).toBe(included.includes(text as never));
     }
     expect(sent.endsWith("@claude summarize")).toBe(true);
+    // The model must be able to tell the user's own note from a request.
+    expect(sent.includes("Historical user note")).toBe(included.length > 0);
+    expect(sent.includes("not a request")).toBe(included.length > 0);
+    expect(sent.split("NOTE_ONE").length - 1).toBe(included.includes("NOTE_ONE" as never) ? 1 : 0);
   }),
 );
 

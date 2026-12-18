@@ -36,6 +36,45 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   };
 }
 
+describe("power feature shortcuts", () => {
+  const bindings = compile([
+    { shortcut: modShortcut("u"), command: "usage.open" },
+    { shortcut: modShortcut("u"), command: "sidebar.toggle" },
+    { shortcut: modShortcut("k", { shiftKey: true }), command: "pullRequest.copyNumber" },
+  ]);
+  const usageOnly = compile([{ shortcut: modShortcut("u"), command: "usage.open" }]);
+  const options = { platform: "Linux", context: { editableFocus: false } };
+
+  it("resolves power commands only while power features are shown", () => {
+    const usage = event({ key: "u", ctrlKey: true });
+    assert.equal(
+      resolveShortcutCommand(usage, bindings, { ...options, showPowerFeatures: true }),
+      "sidebar.toggle",
+    );
+    assert.equal(
+      resolveShortcutCommand(usage, usageOnly, {
+        ...options,
+        showPowerFeatures: true,
+      }),
+      "usage.open",
+    );
+    assert.equal(
+      resolveShortcutCommand(usage, usageOnly, {
+        ...options,
+        showPowerFeatures: false,
+      }),
+      null,
+    );
+    assert.equal(
+      resolveShortcutCommand(event({ key: "k", ctrlKey: true, shiftKey: true }), bindings, {
+        ...options,
+        showPowerFeatures: false,
+      }),
+      null,
+    );
+  });
+});
+
 describe("terminal word navigation", () => {
   it.each(["Win32", "Linux x86_64"])(
     "leaves Ctrl+Arrow to the terminal encoder on %s",
@@ -310,6 +349,23 @@ describe("shortcutLabelForCommand", () => {
 
     assert.isNull(shortcutLabelForCommand(bindings, "thread.jump.1", "MacIntel"));
     assert.strictEqual(shortcutLabelForCommand(bindings, "thread.jump.7", "MacIntel"), "⇧⌘1");
+  });
+
+  it("prefers the shortcut on the requested key when a command has several", () => {
+    const bindings = compile([
+      { shortcut: modShortcut("n"), command: "chat.new" },
+      { shortcut: modShortcut("o", { shiftKey: true }), command: "chat.new" },
+    ]);
+
+    assert.strictEqual(shortcutLabelForCommand(bindings, "chat.new", "MacIntel"), "⇧⌘O");
+    assert.strictEqual(
+      shortcutLabelForCommand(bindings, "chat.new", { platform: "MacIntel", preferredKey: "n" }),
+      "⌘N",
+    );
+    assert.strictEqual(
+      shortcutLabelForCommand(bindings, "chat.new", { platform: "MacIntel", preferredKey: "x" }),
+      "⇧⌘O",
+    );
   });
 
   it("respects when-context while resolving labels", () => {
@@ -644,6 +700,26 @@ describe("resolveShortcutCommand", () => {
     );
   });
 
+  it("toggles Ask and Note with mod+shift+n and leaves new local threads on mod+alt+shift+n", () => {
+    const options = { platform: "MacIntel", context: { terminalFocus: false } };
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "n", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+      "composer.toggleNote",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "n", metaKey: true, shiftKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+      "chat.newLocal",
+    );
+  });
+
   it("navigates history with mod+[ and mod+] outside the terminal", () => {
     const back = event({ key: "[", code: "BracketLeft", metaKey: true });
     const forward = event({ key: "]", code: "BracketRight", ctrlKey: true });
@@ -851,6 +927,7 @@ describe("composer and pull request shortcuts", () => {
       assert.strictEqual(
         resolveShortcutCommand(event({ key, metaKey: true, shiftKey: true }), bindings, {
           platform: "MacIntel",
+          showPowerFeatures: true,
         }),
         command,
       );
@@ -973,6 +1050,7 @@ describe("Usage shortcuts", () => {
     assert.strictEqual(
       resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "Linux",
+        showPowerFeatures: true,
         context: { usagePageOpen: true },
       }),
       "usage.period.day",

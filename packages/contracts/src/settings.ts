@@ -596,6 +596,8 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // Shows the power-user surfaces (team, autonomy, dashboard, board, PRs, usage, ...).
+  showPowerFeatures: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -1369,8 +1371,8 @@ export const CabinetSettings = Schema.Struct({
   agentToken: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The Cabinet CLI agents start for MCP over stdio. */
   cliCommand: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("cabinet"))),
-  /** Automatically extract durable facts into Cabinet memory proposals after completed turns. */
-  autoProposeMemories: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Start new threads with the owner's Cabinet profile. */
+  includeProfile: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type CabinetSettings = typeof CabinetSettings.Type;
 
@@ -1573,7 +1575,7 @@ export const ServerSettings = Schema.Struct({
         mcpTransport: "http" as const,
         agentToken: "",
         cliCommand: "cabinet",
-        autoProposeMemories: true,
+        includeProfile: true,
       }),
     ),
   ),
@@ -2077,7 +2079,7 @@ export const ServerSettingsPatch = Schema.Struct({
       mcpTransport: Schema.optionalKey(CabinetMcpTransport),
       agentToken: Schema.optionalKey(SettingsSecretValue),
       cliCommand: Schema.optionalKey(TrimmedString),
-      autoProposeMemories: Schema.optionalKey(Schema.Boolean),
+      includeProfile: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   telegram: Schema.optionalKey(
@@ -2390,5 +2392,6 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
+  showPowerFeatures: Schema.optionalKey(Schema.Boolean),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

@@ -245,6 +245,7 @@ describe("rightPanelStore", () => {
       expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
         ...chosen,
         isOpen: false,
+        closedByHand: true,
       });
     },
   );
@@ -588,7 +589,7 @@ describe("rightPanelStore", () => {
     });
   });
 
-  it("persists inline preference without restoring an open popover", () => {
+  it("persists a pinned inline card without restoring an open popover", () => {
     expect(
       migratePersistedRightPanelState({
         threadPanelVisibilityByThreadKey: {
@@ -599,9 +600,18 @@ describe("rightPanelStore", () => {
     ).toEqual({
       byThreadKey: {},
       threadPanelVisibilityByThreadKey: {
-        "env-1:thread-A": { inlineOpen: false, popoverOpen: false },
+        "env-1:thread-B": { inlineOpen: true, popoverOpen: false },
       },
     });
+  });
+
+  it("starts with the thread details card closed until the user opens it", () => {
+    expect(
+      selectThreadPanelVisibility(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+      ),
+    ).toEqual({ inlineOpen: false, popoverOpen: false });
   });
 
   it("closes the popover atomically when the real right panel opens", () => {
@@ -613,13 +623,12 @@ describe("rightPanelStore", () => {
         useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
         refA,
       ),
-    ).toEqual({ inlineOpen: true, popoverOpen: false });
+    ).toEqual({ inlineOpen: false, popoverOpen: false });
   });
 
   it("keeps an open popover visible by promoting it to inline when the real panel closes", () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "diff");
-    store.setThreadPanelOpen(refA, "inline", false);
     store.setThreadPanelOpen(refA, "popover", true);
     store.close(refA);
 
@@ -1084,7 +1093,35 @@ describe("rightPanelStore", () => {
       isOpen: false,
       activeSurfaceId: null,
       surfaces: [],
+      closedByHand: true,
     });
+  });
+
+  it("stops opening artifacts on its own once closed by hand, until opened by hand", () => {
+    const store = useRightPanelStore.getState();
+    const revision = store.getUserActionRevision(refA);
+    store.autoOpenFile(refA, "/Users/me/Code/artifacts/chat/Resume.pdf");
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "file:/Users/me/Code/artifacts/chat/Resume.pdf",
+    );
+    expect(store.getUserActionRevision(refA)).toBe(revision);
+
+    store.close(refA);
+    store.autoOpenFile(refA, "/Users/me/Code/artifacts/chat/Resume.html");
+    const closed = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(closed.isOpen).toBe(false);
+    expect(closed.surfaces.map((surface) => surface.id)).toEqual([
+      "file:/Users/me/Code/artifacts/chat/Resume.pdf",
+    ]);
+
+    store.toggleVisibility(refA);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).closedByHand,
+    ).toBeUndefined();
+    store.autoOpenFile(refA, "/Users/me/Code/artifacts/chat/Resume.html");
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "file:/Users/me/Code/artifacts/chat/Resume.html",
+    );
   });
 
   it("closing the active surface activates a neighboring surface", () => {

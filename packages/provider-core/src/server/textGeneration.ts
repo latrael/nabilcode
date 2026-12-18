@@ -114,27 +114,6 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
-export interface CabinetMemoryProposalDraft {
-  readonly title: string;
-  readonly fact: string;
-  readonly tags: ReadonlyArray<string>;
-  readonly scope: "project" | "general";
-}
-
-export interface CabinetMemoryExtractionInput {
-  cwd: string;
-  userMessage: string;
-  assistantMessage: string;
-  projectTitle?: string | undefined;
-  existingTitles?: ReadonlyArray<string> | undefined;
-  modelSelection: ModelSelection;
-  projectId?: ProjectId | null | undefined;
-}
-
-export interface CabinetMemoryExtractionResult {
-  readonly proposals: ReadonlyArray<CabinetMemoryProposalDraft>;
-}
-
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -159,8 +138,4 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
-
-  readonly extractCabinetMemories: (
-    input: CabinetMemoryExtractionInput,
-  ) => Effect.Effect<CabinetMemoryExtractionResult, TextGenerationError>;
 }

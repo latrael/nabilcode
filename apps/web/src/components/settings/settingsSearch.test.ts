@@ -16,6 +16,7 @@ import {
   searchSettings,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SEARCH_ITEMS,
+  settingsNavGroups,
   sourceControlHostSearchItems,
   sourceControlHostSettingsSearchId,
   type SettingsSearchItem,
@@ -78,6 +79,43 @@ describe("searchSettings", () => {
   it("hides the Secrets page from nav and search while the secrets feature is disabled", () => {
     expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).not.toContain("/settings/secrets");
     expect(searchSettings("1password").map((item) => item.to)).not.toContain("/settings/secrets");
+  });
+
+  it("shows a short nav and hides power feature settings until power features are on", () => {
+    expect(settingsNavGroups(false).flatMap((group) => group.paths)).toEqual([
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/providers",
+      "/settings/chat",
+      "/settings/voice",
+      "/settings/cabinet",
+      "/settings/keybindings",
+      "/settings/advanced",
+    ]);
+    const full = settingsNavGroups(true).flatMap((group) => group.paths);
+    expect(full).toContain("/settings/team");
+    expect(full).toContain("/settings/advanced");
+
+    const availability = {
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+    };
+    const hidden = filterAvailableSettingsSearchItems({
+      ...availability,
+      showPowerFeatures: false,
+    });
+    const shown = filterAvailableSettingsSearchItems({ ...availability, showPowerFeatures: true });
+    const powerIds = ["scheduled-tasks", "keybinding-usage.open"];
+    for (const id of powerIds) {
+      expect(hidden.map((item) => item.id)).not.toContain(id);
+      expect(shown.map((item) => item.id)).toContain(id);
+    }
+    expect(hidden.map((item) => item.to)).not.toContain("/settings/team");
+    expect(hidden.map((item) => item.id)).toContain("show-power-features");
   });
 
   it("finds the Scheduled tasks page", () => {

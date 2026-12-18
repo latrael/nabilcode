@@ -36,6 +36,8 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { usePowerFeatures } from "../../powerFeatures";
+import { SidebarCabinetStatus, SidebarUsageIndicator } from "~/cabinet/sidebar/SidebarFooterStatus";
 
 /** Phone-only: the sidebar sheet's close trigger. The brand, history and badge live in the top bar. */
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -68,6 +70,20 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     </div>
   );
 });
+
+/** Desktop only, and only without the top bar: the brand, clear of the floating sidebar toggle. */
+export function SidebarBrandRow({ isElectron }: { isElectron: boolean }) {
+  return (
+    <div
+      className={cn(
+        "hidden h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-titlebar-content-left) md:flex",
+        isElectron && "drag-region",
+      )}
+    >
+      <SidebarBrandMark onBackdrop={false} />
+    </div>
+  );
+}
 
 export function SidebarBrandWidthProbe({
   isElectron,
@@ -183,7 +199,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
+  const showPowerFeatures = usePowerFeatures();
+  const pullRequestsSupported = usePullRequestsSupported() && showPowerFeatures;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -224,6 +241,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          <SidebarCabinetStatus />
+          <SidebarUsageIndicator />
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label="Settings"
@@ -236,11 +255,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label="Usage"
-            onClick={handleUsageClick}
-          />
+          {showPowerFeatures ? (
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon />}
+              label="Usage"
+              onClick={handleUsageClick}
+            />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />

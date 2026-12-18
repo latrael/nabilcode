@@ -706,6 +706,12 @@ export function useComposerStash(input: {
     await stashAndEncode().finally(() => stashInFlightRef.current.delete(snapshotKey));
   };
   const stashCurrentPromptStable = useStableCallback(stashCurrentPrompt);
+  const stashDraftStable = useStableCallback(() => {
+    if (isRevertingCheckpoint() || projectSelectionRequired || activePendingProgress !== null) {
+      return;
+    }
+    void stashCurrentPromptStable();
+  });
 
   const toggleStashMenu = () => {
     if (isComposerCollapsedMobile) {
@@ -773,5 +779,6 @@ export function useComposerStash(input: {
     restoreStashEntryStable,
     deleteStashEntryStable,
     toggleStashMenuStable,
+    stashDraftStable,
   };
 }

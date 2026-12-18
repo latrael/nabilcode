@@ -32,6 +32,7 @@ import {
   SendIcon,
   ServerIcon,
   Settings2Icon,
+  SlidersHorizontalIcon,
   ShieldCheckIcon,
   ShieldHalfIcon,
   WrenchIcon,
@@ -57,7 +58,7 @@ import { scrollToSettingsTarget } from "./settingsLayout";
 import {
   searchSettings,
   revealSettingsSearchTarget,
-  SETTINGS_NAV_GROUPS,
+  settingsNavGroups,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
   type SettingsSearchItem,
@@ -65,6 +66,7 @@ import {
 import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { usePowerFeatures } from "../../powerFeatures";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -119,6 +121,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
+  "/settings/advanced": SlidersHorizontalIcon,
 };
 
 // Detail pages without a nav entry highlight the page that links to them.
@@ -143,7 +146,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
   const navigate = useNavigate();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const navGroups = settingsNavGroups(usePowerFeatures());
+  const navPaths = navGroups.flatMap((group) => group.paths);
+  const detailPath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  // Pages that moved under Advanced highlight it.
+  const activePath = navPaths.some((to) => detailPath === to || detailPath.startsWith(`${to}/`))
+    ? detailPath
+    : navPaths.includes("/settings/advanced")
+      ? "/settings/advanced"
+      : detailPath;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
@@ -386,7 +397,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   </SidebarMenu>
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-                  {SETTINGS_NAV_GROUPS.map((group, index) => (
+                  {navGroups.map((group, index) => (
                     <div
                       key={group.heading}
                       className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"

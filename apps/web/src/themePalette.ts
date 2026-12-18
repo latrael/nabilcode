@@ -12,6 +12,7 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   FOG_THEME,
+  CALM_THEME,
   OCEAN_THEME,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
@@ -35,6 +36,7 @@ import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
 export {
+  CALM_THEME,
   EMBER_THEME,
   FOG_THEME,
   GROVE_THEME,

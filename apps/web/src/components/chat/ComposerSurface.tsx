@@ -61,6 +61,8 @@ function Main({ className, ...props }: ComponentProps<"div">) {
         "dark:group-has-data-[composer-banner-surface=attached]/composer-surface:shadow-none",
         "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)",
         "group-has-data-[composer-banner-surface=attached]/composer-surface:**:data-[chat-composer-mobile-collapsed=true]:min-h-[calc(1rem+1px)]",
+        // Note mode tints the card so a note never reads as a message to a model.
+        "data-note-mode:bg-note data-note-mode:after:block data-note-mode:after:border-note-line",
         className,
       )}
       {...props}

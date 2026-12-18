@@ -21,6 +21,8 @@ import {
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
+import { arePowerFeaturesEnabled } from "./powerFeatures";
+import { isPowerFeatureCommand } from "./powerFeatures.logic";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
 export { shortcutKeyFromEvent } from "@t3tools/shared/keybindings";
@@ -42,11 +44,15 @@ export interface ShortcutMatchContext {
 
 interface ShortcutMatchOptions {
   platform?: string;
+  /** Defaults to the client setting. */
+  showPowerFeatures?: boolean;
   context?: Partial<ShortcutMatchContext>;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
   platform?: string;
+  /** Label the effective shortcut on this key when a command has several. */
+  preferredKey?: string;
 }
 
 const TERMINAL_WORD_BACKWARD = "\u001bb";
@@ -187,9 +193,12 @@ export function resolveShortcutCommand(
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
+  const showPowerFeatures = options?.showPowerFeatures ?? arePowerFeaturesEnabled();
+
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;
+    if (!showPowerFeatures && isPowerFeatureCommand(binding.command)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
     if (!matchesKeybindingShortcut(event, shortcutForContext(binding, context), platform)) continue;
     return binding.command;
@@ -262,7 +271,11 @@ export function shortcutLabelForCommand(
       ? ({ platform: options } satisfies ResolvedShortcutLabelOptions)
       : options;
   const platform = resolvePlatform(resolvedOptions);
-  const shortcut = findEffectiveShortcutForCommand(keybindings, command, resolvedOptions);
+  const shortcuts = effectiveShortcutsForCommand(keybindings, command, resolvedOptions);
+  const shortcut =
+    (resolvedOptions?.preferredKey
+      ? shortcuts.find((candidate) => candidate.key === resolvedOptions.preferredKey)
+      : undefined) ?? shortcuts[0];
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
 }
 

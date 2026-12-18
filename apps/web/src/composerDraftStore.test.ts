@@ -91,6 +91,7 @@ import {
   subscribeDraftThreadPromotion,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  composerDraftHasUserContent,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
@@ -362,6 +363,69 @@ describe("composerDraftStore unsent draft marker", () => {
     expect(partializeComposerDraftStoreState(useComposerDraftStore.getState())).not.toHaveProperty(
       "rewindingThreadKeys",
     );
+  });
+});
+
+describe("composerDraftStore note mode", () => {
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-note-mode"));
+  const threadKey = scopedThreadKey(threadRef);
+  const draft = () => useComposerDraftStore.getState().draftsByThreadKey[threadKey];
+
+  beforeEach(async () => {
+    resetComposerDraftStore();
+    await useComposerDraftStore.persist.clearStorage();
+  });
+
+  afterEach(async () => {
+    await useComposerDraftStore.persist.clearStorage();
+  });
+
+  it("persists per thread, survives a send, and is not draft content", () => {
+    const store = useComposerDraftStore.getState();
+    store.setNoteMode(threadRef, true);
+    expect(composerDraftHasUserContent(draft())).toBe(false);
+    expect(
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[
+        threadKey
+      ],
+    ).toMatchObject({ noteMode: true });
+
+    store.setPrompt(threadRef, "remember the staging URL");
+    store.clearComposerContent(threadRef);
+    expect(draft()?.noteMode).toBe(true);
+
+    store.setNoteMode(threadRef, false);
+    expect(draft()).toBeUndefined();
+  });
+
+  it("loads v9 storage with and without the note mode field", async () => {
+    vi.useFakeTimers();
+    try {
+      const otherKey = scopedThreadKey(
+        scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-note-mode-other")),
+      );
+      useComposerDraftStore.persist.getOptions().storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
+        version: 9,
+        state: {
+          draftsByThreadKey: {
+            [threadKey]: { prompt: "", attachments: [], noteMode: true },
+            [otherKey]: { prompt: "draft text", attachments: [] },
+          },
+          draftThreadsByThreadKey: {},
+          logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+        },
+      } as never);
+      await vi.advanceTimersByTimeAsync(300);
+
+      await useComposerDraftStore.persist.rehydrate();
+
+      expect(draft()?.noteMode).toBe(true);
+      expect(
+        useComposerDraftStore.getState().draftsByThreadKey[otherKey]?.noteMode,
+      ).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

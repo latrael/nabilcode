@@ -12,6 +12,26 @@ becomes an attachment when inserting it would exceed the message limit. On a
 hardware keyboard, use `Cmd+Shift+V` on Apple devices or `Ctrl+Shift+V` elsewhere
 to keep a large paste editable in the composer instead.
 
+## Ask or Note
+
+The toggle at the left of the composer row switches between **Ask** and **Note**.
+**Ask** sends your message to the model you picked. **Note** posts a note for
+yourself: it stays in the thread, starts no turn, and no model replies. The next
+model you ask sees your notes as notes from you. The choice is remembered per
+thread. Press `mod+shift+n` to switch.
+
+## Model and effort
+
+The model picker and effort picker sit next to the toggle. Change the model at
+any point in a thread, even to a different provider: the thread keeps its context,
+so the new model continues from where the last one stopped. Effort applies to the
+model you picked and is remembered with it.
+
+The **⋯** menu holds the rest: **Mention a file or note**, **Commands**,
+**Ask several models**, **Stash this draft** and **Stashed drafts**,
+**Start a fresh session**, and permissions. Permissions also appear next to the
+model picker while they differ from the default.
+
 ## Formatting
 
 The composer writes Markdown and shows it styled as you type. When your cursor

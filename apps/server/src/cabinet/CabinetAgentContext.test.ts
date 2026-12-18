@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { type CabinetState, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CabinetUnavailableError,
+  type CabinetState,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,18 +17,16 @@ const linked = ProjectId.make("project-linked");
 const unlinked = ProjectId.make("project-unlinked");
 const threadId = ThreadId.make("thread-cabinet");
 
-const project = {
-  id: "01PROJECT",
-  path: "projects/reading-corner.md",
-  slug: "reading-corner",
-  type: "project",
-  title: "Reading corner",
-  body: "## Checklist\n- [ ] Order the lamp\n",
-  hash: "hash",
-};
-
-function setup(state: CabinetState, cabinet: { readonly enabled?: boolean } = {}) {
+function setup(
+  state: CabinetState,
+  cabinet: { readonly enabled?: boolean; readonly includeProfile?: boolean } = {},
+  mcp: {
+    readonly tools?: ReadonlyArray<string>;
+    readonly profile?: Effect.Effect<string | undefined, CabinetUnavailableError>;
+  } = {},
+) {
   const probes: Array<string> = [];
+  const toolListings: Array<number> = [];
   const layer = CabinetAgentContext.layer.pipe(
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
@@ -43,32 +46,11 @@ function setup(state: CabinetState, cabinet: { readonly enabled?: boolean } = {}
             probes.push(input.baseUrl ?? "");
             return { state, baseUrl: input.baseUrl ?? "" };
           }),
-        getItem: () => Effect.succeed({ item: project }),
-        listProposals: () =>
-          Effect.succeed({
-            proposals: [
-              {
-                id: "01MEM",
-                slug: "warm-bulb",
-                path: "memories/warm-bulb.md",
-                title: "Warm bulb",
-                text: "Prefer 2700K bulbs.",
-                status: "approved",
-                hash: "h",
-                agent: "claude",
-                proposed_by: "agent:claude",
-                proposed_at: "2026-12-06T00:00:00Z",
-                thread_id: null,
-                project_ids: ["01PROJECT"],
-                sources: [],
-                decided_by: "you",
-                decided_at: "2026-12-06T00:01:00Z",
-                reject_reason: null,
-                original_text: null,
-              },
-            ],
-            total: 1,
-          }),
+        listMcpTools: Effect.sync(() => {
+          toolListings.push(1);
+          return mcp.tools ?? ["search", "get_profile"];
+        }),
+        getProfile: mcp.profile ?? Effect.succeed("Prefers small, simple tools."),
       }),
     ),
     Layer.provide(
@@ -78,11 +60,11 @@ function setup(state: CabinetState, cabinet: { readonly enabled?: boolean } = {}
       }),
     ),
   );
-  return { probes, layer };
+  return { probes, toolListings, layer };
 }
 
-it.effect("gives a linked thread Cabinet's tools and priming from one cached probe", () => {
-  const { probes, layer } = setup("connected");
+it.effect("gives a thread Cabinet's tools and the profile from one cached probe", () => {
+  const { probes, toolListings, layer } = setup("connected");
   return Effect.gen(function* () {
     const context = yield* CabinetAgentContext.CabinetAgentContext;
     const servers = yield* context.mcpServers({ threadId, projectId: linked, agent: "claude" });
@@ -98,22 +80,35 @@ it.effect("gives a linked thread Cabinet's tools and priming from one cached pro
         },
       },
     ]);
-    const priming = yield* context.firstTurnPriming({ projectId: linked, tools: true });
-    assert.include(priming, "- Order the lamp");
-    assert.include(priming, "- Warm bulb: Prefer 2700K bulbs.");
-    assert.include(priming, "topic `reading-corner`");
-    // An unlinked project still gets tools and a general Cabinet pointer when tools are attached.
     assert.lengthOf(
       yield* context.mcpServers({ threadId, projectId: unlinked, agent: "codex" }),
       1,
     );
-    assert.include(
-      yield* context.firstTurnPriming({ projectId: unlinked, tools: true }),
-      "## Cabinet library",
-    );
-    assert.isUndefined(yield* context.firstTurnPriming({ projectId: unlinked, tools: false }));
+    const expected = "## About the user (from Cabinet)\nPrefers small, simple tools.";
+    assert.equal(yield* context.firstTurnPriming(), expected);
+    assert.equal(yield* context.firstTurnPriming(), expected);
     assert.deepEqual(probes, ["http://cabinet.test"]);
+    assert.lengthOf(toolListings, 1);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("injects nothing without the get_profile tool, a profile, or the setting", () => {
+  const cases = [
+    setup("connected", {}, { tools: ["search"] }),
+    setup("connected", {}, { profile: Effect.succeed("  ") }),
+    setup(
+      "connected",
+      {},
+      { profile: Effect.fail(new CabinetUnavailableError({ cause: new Error("down") })) },
+    ),
+    setup("connected", { includeProfile: false }),
+  ];
+  return Effect.forEach(cases, ({ layer }) =>
+    Effect.gen(function* () {
+      const context = yield* CabinetAgentContext.CabinetAgentContext;
+      assert.isUndefined(yield* context.firstTurnPriming());
+    }).pipe(Effect.provide(layer)),
+  );
 });
 
 it.effect("skips tools and priming while Cabinet is unreachable", () => {
@@ -124,7 +119,7 @@ it.effect("skips tools and priming while Cabinet is unreachable", () => {
       yield* context.mcpServers({ threadId, projectId: linked, agent: "claude" }),
       [],
     );
-    assert.isUndefined(yield* context.firstTurnPriming({ projectId: linked, tools: true }));
+    assert.isUndefined(yield* context.firstTurnPriming());
   }).pipe(Effect.provide(layer));
 });
 
@@ -136,7 +131,7 @@ it.effect("does not probe while Cabinet is off", () => {
       yield* context.mcpServers({ threadId, projectId: linked, agent: "claude" }),
       [],
     );
-    assert.isUndefined(yield* context.firstTurnPriming({ projectId: linked, tools: true }));
+    assert.isUndefined(yield* context.firstTurnPriming());
     assert.deepEqual(probes, []);
   }).pipe(Effect.provide(layer));
 });

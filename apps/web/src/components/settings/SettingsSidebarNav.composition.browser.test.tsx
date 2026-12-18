@@ -12,6 +12,11 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   ],
 }));
 
+vi.mock("../../powerFeatures", () => ({
+  usePowerFeatures: () => true,
+  arePowerFeaturesEnabled: () => true,
+}));
+
 it("ignores composing keys in the search", async () => {
   await using screen = await render(
     <SidebarProvider defaultOpen>

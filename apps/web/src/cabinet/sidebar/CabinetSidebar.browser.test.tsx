@@ -94,6 +94,8 @@ it("lists threads under their project, navigates on click, jumps by shortcut and
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    // Folder terminals and the Files drawer are power features.
+    showPowerFeatures: true,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${idle.id}`] }),
@@ -108,14 +110,13 @@ it("lists threads under their project, navigates on click, jumps by shortcut and
   await expect.element(rows.filter({ hasText: busy.title })).toBeVisible();
   await expect.element(page.getByTestId("cabinet-general-section")).toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "GENERAL", exact: true }))
+    .element(page.getByRole("button", { name: "Chats", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
   await expect
     .element(page.getByRole("button", { name: /^render/ }))
     .toHaveAttribute("aria-expanded", "true");
   await expect.element(page.getByTestId("cabinet-terminal-row")).toBeVisible();
-  expect(rows.filter({ hasText: busy.title }).element().textContent).toContain(`#${busy.title}`);
-  expect(rows.filter({ hasText: idle.title }).element().textContent).toContain(`#${idle.title}`);
+  expect(rows.filter({ hasText: busy.title }).element().textContent).toBe(busy.title);
   const dotOf = (title: string) =>
     rows
       .filter({ hasText: title })
@@ -150,7 +151,9 @@ it("lists threads under their project, navigates on click, jumps by shortcut and
     expect(openFile).toHaveBeenCalledWith(`${ENVIRONMENT_ID}:${PROJECT_ID}`, "NOTES.md"),
   );
 
-  await userEvent.click(page.getByRole("button", { name: "New channel", exact: true }));
+  await userEvent.click(
+    page.getByTestId("cabinet-project").getByRole("button", { name: "New thread", exact: true }),
+  );
   await vi.waitFor(() => expect(router.history.location.pathname).toMatch(/^\/draft\//));
   const projectDraftPath = router.history.location.pathname;
   useComposerDraftStore
@@ -162,7 +165,7 @@ it("lists threads under their project, navigates on click, jumps by shortcut and
       "draft in project",
     );
 
-  await userEvent.click(page.getByRole("button", { name: "New general channel", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: "New chat", exact: true }));
   await vi.waitFor(() => expect(ensureScratchCalls).toBe(1));
   await vi.waitFor(() => {
     expect(router.history.location.pathname).toMatch(/^\/draft\//);

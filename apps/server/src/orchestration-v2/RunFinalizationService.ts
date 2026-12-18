@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import * as CabinetMemoryExtractor from "../cabinet/CabinetMemoryExtractor.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -107,12 +106,8 @@ export const layerObserver = Layer.effect(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
-    const cabinetMemoryExtractor = yield* Effect.serviceOption(
-      CabinetMemoryExtractor.CabinetMemoryExtractor,
-    );
     const pullRequestLookups = yield* FiberMap.make<string>();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
-    const memoryExtractions = yield* FiberSet.make<void>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
     const refreshMissingRepositoryIdentity = Effect.fn(
@@ -145,11 +140,6 @@ export const layerObserver = Layer.effect(
           );
           const thread = yield* projections.getThreadShell(threadId);
           if (!thread) return;
-          if (Option.isSome(cabinetMemoryExtractor)) {
-            yield* cabinetMemoryExtractor.value
-              .extractAfterRun({ cwd, threadId, runId })
-              .pipe(FiberSet.run(memoryExtractions));
-          }
           // Forge discovery probes can take seconds; like the PR lookup, the next turn must not wait.
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),

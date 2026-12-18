@@ -87,6 +87,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  assistantAuthorRowIds,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -143,6 +144,7 @@ import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { formatChatDay } from "../../timestampFormat";
+import { usePowerFeatures } from "~/powerFeatures";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -421,6 +423,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
 }: MessagesTimelineProps) {
+  const showPowerFeatures = usePowerFeatures();
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
@@ -770,9 +773,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const date = new Date(createdAt);
     if (Number.isNaN(date.getTime())) continue;
     const day = date.toDateString();
-    if (day !== previousDay) dayStarts.set(row.id, createdAt);
+    // The opening day needs no divider; hover timestamps carry it.
+    if (previousDay !== undefined && day !== previousDay) dayStarts.set(row.id, createdAt);
     previousDay = day;
   }
+  const authorRowIds = assistantAuthorRowIds(rows);
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1373,14 +1378,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       >
         <div
           ref={observeLaneWidth}
-          className="chat-content-lane max-w-none overflow-x-clip"
+          className="chat-content-lane overflow-x-clip"
           data-timeline-root="true"
         >
           {dayStarts.has(item.id) ? (
             <TimelineDayDivider createdAt={dayStarts.get(item.id)!} />
           ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <TimelineRowContent row={item} showAuthor={authorRowIds.has(item.id)} />
           </AudioPreviewUnmountContext>
         </div>
       </div>
@@ -1391,6 +1396,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowCount: rows.length,
     sharedState,
     dayStarts,
+    authorRowIds,
   };
   const timelineListFooter = (
     <TimelineListFooter
@@ -1401,7 +1407,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
-            <div className="chat-content-lane max-w-none overflow-x-clip" data-timeline-root="true">
+            <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
               <WorkLogBlock>
                 {unmatchedPendingApprovals.map((approval) => (
                   <TimelinePendingApprovalRow key={approval.requestId} approval={approval} />
@@ -1432,10 +1438,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          className="flex h-full justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">Send a message to start the conversation.</p>
+          <div className="mt-[18vh] w-full max-w-180 px-7">
+            <h1 className="mb-3 font-reading text-3xl leading-tight tracking-tight text-foreground">
+              What are we working on?
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Pick a model below and start typing. Switch models any time; the thread keeps its
+              context.
+            </p>
+          </div>
         </div>
       </>
     );
@@ -1507,23 +1521,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            <TimelineMinimap
-              items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
-              hitStripWidth={minimapHitStripWidth}
-              currentIndex={minimapCurrentIndex}
-              atEnd={minimapAtEnd}
-              stripMap={minimapStripMap}
-              onWheel={forwardMinimapWheel}
-              onSelect={(item) => {
-                navigateTimeline();
-                void listRef.current?.scrollToIndex({
-                  index: item.rowIndex,
-                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                });
-              }}
-            />
+            {showPowerFeatures ? (
+              <TimelineMinimap
+                items={minimapItems}
+                hasPersistentGutter={minimapHasPersistentGutter}
+                hitStripWidth={minimapHitStripWidth}
+                currentIndex={minimapCurrentIndex}
+                atEnd={minimapAtEnd}
+                stripMap={minimapStripMap}
+                onWheel={forwardMinimapWheel}
+                onSelect={(item) => {
+                  navigateTimeline();
+                  void listRef.current?.scrollToIndex({
+                    index: item.rowIndex,
+                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                  });
+                }}
+              />
+            ) : null}
           </TooltipScrollDismissArea>
         </TimelineRowActivityCtx>
       </MarkdownFindContext>
@@ -1537,7 +1553,7 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
   }
   return (
     <div className="messages-timeline-row-frame">
-      <div className="chat-content-lane max-w-none flex flex-col gap-1.5 pb-2">
+      <div className="chat-content-lane flex flex-col gap-1.5 pb-2">
         {props.hasMoreHistory ? (
           <button
             type="button"
@@ -1632,16 +1648,20 @@ function TimelineDayDivider({ createdAt }: { createdAt: string }) {
   return (
     <div
       data-chat-day-divider=""
-      className="my-3 flex items-center gap-2.5 px-4 before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60"
+      className="mt-2 mb-6 flex items-center gap-3 px-1 text-12_5 text-ink-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"
     >
-      <span className="rounded-full border border-border bg-background px-3 py-0.5 text-11_5 font-semibold">
-        {formatChatDay(createdAt, Date.parse(`${nowMinute}:00.000Z`))}
-      </span>
+      {formatChatDay(createdAt, Date.parse(`${nowMinute}:00.000Z`))}
     </div>
   );
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  showAuthor,
+}: {
+  row: TimelineRow;
+  showAuthor: boolean;
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1656,13 +1676,26 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   return (
     <div
       className={cn(
-        isWorkLogRow
-          ? "pl-20 pr-5"
-          : row.kind === "message" || row.kind === "sent-message"
-            ? ""
-            : isSubagentGroup
-              ? undefined
-              : "pb-1",
+        isWorkLogRow || isSubagentGroup
+          ? undefined
+          : row.kind === "turn-fold" || row.kind === "working"
+            ? "pb-1.5"
+            : row.kind === "message" && row.groupedWithNext
+              ? "pb-1.5"
+              : row.kind === "message" && row.message.role === "user"
+                ? "pb-6"
+                : (row.kind === "message" &&
+                      row.message.role === "assistant" &&
+                      !row.showAssistantMeta) ||
+                    row.kind === "worktree-setup" ||
+                    row.kind === "event" ||
+                    row.kind === "attempt-fold" ||
+                    row.kind === "html-render" ||
+                    row.kind === "sent-message" ||
+                    row.kind === "mcp-app" ||
+                    row.kind === "viewed-images"
+                  ? "pb-3"
+                  : "pb-6",
         (row.kind === "message" && row.message.role === "assistant") ||
           row.kind === "assistant-meta"
           ? "group/assistant"
@@ -1704,7 +1737,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
-        <AssistantTimelineRow row={row} />
+        <AssistantTimelineRow row={row} showAuthor={showAuthor} />
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}

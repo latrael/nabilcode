@@ -87,6 +87,8 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
+  /** Set when the user closed the panel themselves; artifacts stop opening it on their own. */
+  closedByHand?: true;
 }
 
 export interface ThreadPanelVisibility {
@@ -120,6 +122,8 @@ interface RightPanelStoreState {
   openSideChat: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
+  /** Opens a file a run just made, without counting as the user's choice. */
+  autoOpenFile: (ref: ScopedThreadRef, path: string) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -197,7 +201,7 @@ const EMPTY_THREAD_STATE: ThreadRightPanelState = {
 };
 
 const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
-  inlineOpen: true,
+  inlineOpen: false,
   popoverOpen: false,
 };
 
@@ -316,7 +320,8 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
-    next.proactiveDiffTurnId === undefined
+    next.proactiveDiffTurnId === undefined &&
+    next.closedByHand === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
@@ -333,7 +338,7 @@ const updateThreadPanelVisibilityMap = (
 ): Record<string, ThreadPanelVisibility> => {
   const current = byThreadKey[threadKey] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
   const next = updater(current);
-  if (next.inlineOpen && !next.popoverOpen) {
+  if (!next.inlineOpen && !next.popoverOpen) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
     return rest;
@@ -413,13 +418,25 @@ const userAction = (
   return userActionOnThread(state, threadKey, updater, closesView);
 };
 
+const trackingHandClose =
+  (updater: (current: ThreadRightPanelState) => ThreadRightPanelState) =>
+  (current: ThreadRightPanelState): ThreadRightPanelState => {
+    const next = updater(current);
+    if (current.isOpen && !next.isOpen) return { ...next, closedByHand: true };
+    if (!current.isOpen && next.isOpen && next.closedByHand) {
+      const { closedByHand: _closed, ...rest } = next;
+      return rest;
+    }
+    return next;
+  };
+
 const userActionOnThread = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
 ): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, updater),
+  ...updateThread(state, threadKey, trackingHandClose(updater)),
   userActionRevisionByThreadKey: {
     ...state.userActionRevisionByThreadKey,
     [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
@@ -449,6 +466,39 @@ function normalizeRevealLine(line: number | undefined): number | null {
   if (line === undefined || !Number.isFinite(line)) return null;
   return Math.max(1, Math.trunc(line));
 }
+
+const withFileOpened = (
+  current: ThreadRightPanelState,
+  requestedPath: string,
+  line: number | undefined,
+): ThreadRightPanelState => {
+  if (requestedPath === ".") {
+    return upsertSurface(current, singletonSurface("files"));
+  }
+  // Workspace entry paths use '/', including on Windows.
+  const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
+    ? requestedPath
+    : requestedPath.replace(/\/+$/, "") || requestedPath;
+  const withoutStandaloneExplorer = current.surfaces.filter((surface) => surface.kind !== "files");
+  const surfaceId = `file:${relativePath}` as const;
+  const existing = withoutStandaloneExplorer.find(
+    (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
+      surface.id === surfaceId && surface.kind === "file",
+  );
+  const surface = fileSurface(
+    relativePath,
+    normalizeRevealLine(line),
+    (existing?.revealRequestId ?? 0) + 1,
+  );
+  return {
+    ...current,
+    isOpen: true,
+    activeSurfaceId: surface.id,
+    surfaces: existing
+      ? withoutStandaloneExplorer.map((entry) => (entry.id === surface.id ? surface : entry))
+      : [...withoutStandaloneExplorer, surface],
+  };
+};
 
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
@@ -571,6 +621,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+                  ...(validThreadState?.closedByHand === true
+                    ? { closedByHand: true as const }
+                    : {}),
                 },
               ];
             }),
@@ -585,8 +638,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             persistedState.threadPanelVisibilityByThreadKey as Record<string, unknown>,
           ).flatMap(([threadKey, value]) => {
             if (!value || typeof value !== "object" || !("inlineOpen" in value)) return [];
-            return value.inlineOpen === false
-              ? [[threadKey, { inlineOpen: false, popoverOpen: false }]]
+            return value.inlineOpen === true
+              ? [[threadKey, { inlineOpen: true, popoverOpen: false }]]
               : [];
           }),
         )
@@ -737,38 +790,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         }),
       openFile: (ref, requestedPath, line) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            if (requestedPath === ".") {
-              return upsertSurface(current, singletonSurface("files"));
-            }
-            // Workspace entry paths use '/', including on Windows.
-            const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
-              ? requestedPath
-              : requestedPath.replace(/\/+$/, "") || requestedPath;
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
-            );
-            const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
-              (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
-                surface.id === surfaceId && surface.kind === "file",
-            );
-            const surface = fileSurface(
-              relativePath,
-              normalizeRevealLine(line),
-              (existing?.revealRequestId ?? 0) + 1,
-            );
-            return {
-              ...current,
-              isOpen: true,
-              activeSurfaceId: surface.id,
-              surfaces: existing
-                ? withoutStandaloneExplorer.map((entry) =>
-                    entry.id === surface.id ? surface : entry,
-                  )
-                : [...withoutStandaloneExplorer, surface],
-            };
-          }),
+          userAction(state, scopedThreadKey(ref), (current) =>
+            withFileOpened(current, requestedPath, line),
+          ),
+        ),
+      autoOpenFile: (ref, path) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) =>
+            current.closedByHand ? current : withFileOpened(current, path, undefined),
+          ),
         ),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
@@ -1132,7 +1162,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, visibility]) =>
-              visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
+              visibility.inlineOpen ? [[threadKey, { inlineOpen: true, popoverOpen: false }]] : [],
           ),
         ),
       }),

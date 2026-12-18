@@ -5,9 +5,12 @@ import { memo, type MouseEvent as ReactMouseEvent } from "react";
 
 import { Kbd } from "~/components/ui/kbd";
 import { cn } from "~/lib/utils";
-import { MemoryBadge } from "../memory/MemoryBadge";
-import { useThreadProposalCount } from "../memory/useMemoryProposals";
-import { CabinetThreadStatusDot, RenameInput, useCabinetThreadStatus } from "./CabinetThreadRow";
+import {
+  CabinetThreadStatusDot,
+  RenameInput,
+  ThreadMemoryBadge,
+  useCabinetThreadStatus,
+} from "./CabinetThreadRow";
 
 /** A pinned thread as a card; takes the same handlers as `CabinetThreadRow`. */
 export const CabinetPinnedCard = memo(function CabinetPinnedCard(props: {
@@ -28,7 +31,6 @@ export const CabinetPinnedCard = memo(function CabinetPinnedCard(props: {
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
   const threadStatus = useCabinetThreadStatus(thread);
-  const proposalCount = useThreadProposalCount(thread.environmentId, thread.id);
   const displayTitle = thread.title.replace(/^#+\s*/, "") || thread.title;
   const cardClass = cn(
     "flex h-full min-h-14 w-full min-w-0 flex-col gap-1 rounded-md px-2 py-1.5 text-left outline-none ring-1 ring-inset focus-visible:ring-ring/70",
@@ -48,7 +50,7 @@ export const CabinetPinnedCard = memo(function CabinetPinnedCard(props: {
         {props.projectName}
       </span>
       <CabinetThreadStatusDot {...threadStatus} />
-      <MemoryBadge count={proposalCount} />
+      <ThreadMemoryBadge thread={thread} />
       {jumpLabel ? (
         <Kbd aria-hidden data-jump-hint>
           {jumpLabel}

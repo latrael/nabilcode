@@ -1,5 +1,6 @@
 import type {
   ModelSelection,
+  OrchestrationV2ContextHandoff,
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
@@ -87,6 +88,42 @@ function latestRunModelBefore(
     if (latest === undefined || run.ordinal > latest.ordinal) latest = run;
   }
   return latest?.modelSelection.model;
+}
+
+/** Messages a trimmed handoff carried, or null when it carried the whole context. */
+export function trimmedHandoffMessageCount(
+  handoff: Partial<Pick<OrchestrationV2ContextHandoff, "history" | "delivery">> | null | undefined,
+): number | null {
+  const history = handoff?.history;
+  if (history === undefined) return null;
+  const deliveredOmissions = handoff?.delivery?.omittedItemIds?.length ?? 0;
+  if (history.omittedItems === 0 && deliveredOmissions === 0) return null;
+  return handoff?.delivery?.itemIds.length ?? history.messages.length;
+}
+
+/** The timeline divider where a thread moves to another model. */
+export function modelSwitchDividerLabel(input: {
+  readonly provider: string;
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
+  readonly carriedMessages?: number | null | undefined;
+  readonly status?: "done" | "pending" | "failed" | undefined;
+}): string {
+  const target = `${input.provider}${input.model ? ` · ${input.model}` : ""}${
+    input.effort ? ` (${input.effort})` : ""
+  }`;
+  if (input.status === "pending") return `Switching to ${target}, carrying context over`;
+  if (input.status === "failed") return `Switch to ${target} failed: context was not carried over`;
+  const carried = input.carriedMessages;
+  const context =
+    carried == null
+      ? "context carried over"
+      : carried === 0
+        ? "no earlier messages carried over"
+        : carried === 1
+          ? "last message carried over"
+          : `last ${carried} messages carried over`;
+  return `Switched to ${target}, ${context}`;
 }
 
 export interface ModelSwitchChange {

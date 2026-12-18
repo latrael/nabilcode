@@ -86,6 +86,19 @@ const RememberResponse = Schema.Struct({
     ),
   }),
 });
+const ToolsListResponse = Schema.Struct({
+  result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+});
+const ToolCallTextResponse = Schema.Struct({
+  result: Schema.Struct({
+    isError: Schema.optionalKey(Schema.Boolean),
+    content: Schema.Array(
+      Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) }),
+    ),
+  }),
+});
+const ProfileText = Schema.Struct({ text: Schema.String });
+const decodeProfileText = Schema.decodeUnknownOption(Schema.fromJsonString(ProfileText));
 const AuthStatusBody = Schema.Struct({
   via: Schema.optionalKey(Schema.String),
   author: Schema.optionalKey(Schema.String),
@@ -169,6 +182,10 @@ export class CabinetService extends Context.Service<
       readonly tags?: ReadonlyArray<string> | undefined;
       readonly sourceUrl: string;
     }) => Effect.Effect<void, CabinetError>;
+    /** The names of the tools Cabinet's MCP endpoint offers. */
+    readonly listMcpTools: Effect.Effect<ReadonlyArray<string>, CabinetError>;
+    /** The owner's injectable profile from Cabinet's `get_profile` tool; undefined when empty. */
+    readonly getProfile: Effect.Effect<string | undefined, CabinetError>;
     readonly proposeTeamTask: (input: {
       readonly taskId: NodeId;
       readonly threadId: ThreadId;
@@ -541,6 +558,46 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const mcpConnection = Effect.fnUntraced(function* () {
+    const { cabinet } = yield* readSettings;
+    if (!cabinet.enabled) return yield* new CabinetDisabledError({});
+    return yield* toConnection(
+      cabinet.baseUrl,
+      cabinet.agentToken === "" ? cabinet.token : cabinet.agentToken,
+    );
+  });
+
+  const mcpRequest = (method: "tools/list" | "tools/call", params?: object) => ({
+    method: "POST" as const,
+    path: "/mcp",
+    headers: { accept: "application/json, text/event-stream" },
+    body: { jsonrpc: "2.0", id: 1, method, ...(params === undefined ? {} : { params }) },
+  });
+
+  const listMcpTools = Effect.fn("CabinetService.listMcpTools")(function* () {
+    const connection = yield* mcpConnection();
+    const response = yield* requestJson(ToolsListResponse, mcpRequest("tools/list"), connection);
+    return response.result.tools.map((tool) => tool.name);
+  });
+
+  const getProfile = Effect.fn("CabinetService.getProfile")(function* () {
+    const connection = yield* mcpConnection();
+    const response = yield* requestJson(
+      ToolCallTextResponse,
+      mcpRequest("tools/call", { name: "get_profile", arguments: {} }),
+      connection,
+    );
+    if (response.result.isError === true) return undefined;
+    const raw = response.result.content.find((part) => part.type === "text")?.text;
+    if (raw === undefined) return undefined;
+    // Cabinet may return the profile bare or as JSON with a `text` field next to its version hash.
+    const text = Option.match(decodeProfileText(raw), {
+      onNone: () => raw,
+      onSome: (parsed) => parsed.text,
+    }).trim();
+    return text === "" ? undefined : text;
+  });
+
   const proposeTeamTask: CabinetService["Service"]["proposeTeamTask"] = Effect.fn(
     "CabinetService.proposeTeamTask",
   )(function* (input) {
@@ -729,6 +786,8 @@ const make = Effect.gen(function* () {
     addToProject,
     capture,
     proposeMemory,
+    listMcpTools: listMcpTools(),
+    getProfile: getProfile(),
     proposeTeamTask,
     listProposals,
     proposalCounts: proposalCounts(),

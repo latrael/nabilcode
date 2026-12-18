@@ -87,7 +87,10 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, `${baseDir}/home`)),
   );
+
+const artifactsRootIn = (baseDir: string) => `${baseDir}/home/Code/artifacts`;
 
 const withScratch = <A, E>(
   body: (input: {
@@ -157,8 +160,7 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
   withScratch(
     ({ baseDir }) =>
       Effect.gen(function* () {
-        const path = yield* Path.Path;
-        assert.equal(yield* requireRoot, path.resolve(baseDir, "scratch"));
+        assert.equal(yield* requireRoot, artifactsRootIn(baseDir));
       }),
     {
       vcsProcess: Layer.succeed(VcsProcess.VcsProcess, {
@@ -185,10 +187,9 @@ it.effect("offers the Scratch folder once a Git check that timed out is asked ag
   withScratch(
     ({ baseDir }) =>
       Effect.gen(function* () {
-        const path = yield* Path.Path;
         const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
         assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
-        assert.equal(yield* requireRoot, path.resolve(baseDir, "scratch"));
+        assert.equal(yield* requireRoot, artifactsRootIn(baseDir));
       }),
     {
       vcsProcess: Layer.effect(
@@ -369,8 +370,10 @@ it.effect("still knows No project when its folder is the target of a symlinked S
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* requireRoot;
-      const target = path.join(baseDir, "visible-chats");
-      yield* fileSystem.makeDirectory(target);
+      const unresolvedTarget = path.join(baseDir, "visible-chats");
+      yield* fileSystem.makeDirectory(unresolvedTarget);
+      const target = yield* fileSystem.realPath(unresolvedTarget);
+      yield* fileSystem.makeDirectory(path.dirname(root), { recursive: true });
       yield* fileSystem.symlink(target, root);
       const { projectId } = yield* scratch.ensureScratchProject;
       yield* projects.update({
@@ -422,10 +425,60 @@ it.effect("moves the No project to a new General folder, leaving its threads' fo
       assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
       assert.equal(
         Option.getOrThrow(yield* projects.getById(projectId)).workspaceRoot,
-        path.resolve(baseDir, "scratch"),
+        artifactsRootIn(baseDir),
       );
     }),
   ),
+);
+
+it.effect(
+  "falls back to the T3 home's scratch folder when ~/Code/artifacts is inside a Git repository",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-managed-folders-" });
+      const code = path.join(baseDir, "home", "Code");
+      yield* fileSystem.makeDirectory(code, { recursive: true });
+      yield* git(code, ["init", "--quiet"]);
+      yield* Effect.gen(function* () {
+        assert.equal(yield* requireRoot, path.resolve(baseDir, "scratch"));
+        yield* (yield* ManagedProjectFolders.ManagedProjectFolders).ensureScratchProject;
+      }).pipe(Effect.provide(layer(baseDir)));
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "moves a No project that lived in the old default scratch folder to ~/Code/artifacts",
+  () =>
+    withScratch(({ baseDir }) =>
+      Effect.gen(function* () {
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const projects = yield* ProjectService.ProjectService;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const legacy = path.resolve(baseDir, "scratch");
+        yield* settings.updateSettings({ scratchDirectory: legacy });
+        const { projectId } = yield* scratch.ensureScratchProject;
+        const before = Option.getOrThrow(
+          yield* scratch.folderForThread({
+            projectId,
+            threadId: ThreadId.make("thread-in-old-default"),
+            text: "Old default",
+          }),
+        );
+        assert.equal(path.dirname(before), legacy);
+
+        yield* settings.updateSettings({ scratchDirectory: "" });
+        assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
+        assert.equal(
+          Option.getOrThrow(yield* projects.getById(projectId)).workspaceRoot,
+          artifactsRootIn(baseDir),
+        );
+        assert.isTrue(yield* fileSystem.exists(before));
+      }),
+    ),
 );
 
 it.effect(
