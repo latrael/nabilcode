@@ -134,7 +134,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-titlebar-control-size: 1.75rem;
   --workspace-titlebar-control-gap: 0.75rem;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
-  --chat-content-max-width: 46rem;
+  --chat-content-max-width: 45rem;
   --thread-details-panel-width: 17.5rem;
   /* The prompt on phones: iOS zooms into any input under 16px on focus. */
   --font-size-prompt-touch: max(var(--font-size-prompt, 1rem), 16px);
@@ -185,6 +185,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --font-mono:
     "IBM Plex Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono",
     monospace;
+  /* Assistant prose reads in a serif; UI chrome stays on --font-sans. */
+  --font-reading: "Source Serif 4 Variable", "Source Serif 4", Georgia, serif;
 }
 
 @theme inline {
@@ -193,6 +195,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-channel-claude: var(--channel-claude);
   --color-channel-gemini: var(--channel-gemini);
   --color-channel-mention: var(--channel-mention);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-rail: var(--rail);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-line: var(--line);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-note: var(--note);
+  --color-note-line: var(--note-line);
+  --color-note-label: var(--note-label);
+  --color-provider-claude: var(--provider-claude);
+  --color-provider-codex: var(--provider-codex);
+  --color-provider-antigravity: var(--provider-antigravity);
   --leading-channel: 1.45;
   --spacing-channel-message: 0.21875rem;
   --text-14_5: 0.90625rem;
@@ -1382,6 +1399,73 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Thread palette: calm values for the standard Light and Dark appearances. A
+   chosen theme maps them onto its own roles below, so every theme still drives
+   the thread view. Note and provider tints stay fixed, like the Cabinet amber. */
+:root {
+  --paper: #f3f5f4;
+  --surface: #ffffff;
+  --rail: #e7ece9;
+  --ink: color-mix(
+    in oklab,
+    #1c2526,
+    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+  );
+  --ink-muted: color-mix(
+    in oklab,
+    #5f6b68,
+    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+  );
+  --ink-faint: #98a3a0;
+  --line: #d6ddd9;
+  --accent-ink: #24577a;
+  --accent-soft: #e3edf4;
+  --note: #fbf3d6;
+  --note-line: #e6d287;
+  --note-label: #8a7420;
+  --provider-claude: #b9743a;
+  --provider-codex: #2e7c6a;
+  --provider-antigravity: #6a5bd0;
+
+  @variant dark {
+    --paper: #151918;
+    --surface: #1d2221;
+    --rail: #191e1d;
+    --ink: color-mix(
+      in oklab,
+      #e3e8e6,
+      var(--appearance-contrast-target) var(--appearance-contrast-boost)
+    );
+    --ink-muted: color-mix(
+      in oklab,
+      #9aa5a2,
+      var(--appearance-contrast-target) var(--appearance-contrast-boost)
+    );
+    --ink-faint: #6c7774;
+    --line: #2c3331;
+    --accent-ink: #7fb0d4;
+    --accent-soft: #1b2b36;
+    --note: #2a2616;
+    --note-line: #574c21;
+    --note-label: #d9c27a;
+    --provider-claude: #d9955c;
+    --provider-codex: #5cb39e;
+    --provider-antigravity: #9d91f2;
+  }
+}
+
+html[data-theme-id]:not([data-theme-id=""]) {
+  --paper: var(--background);
+  --surface: var(--card);
+  --rail: var(--sidebar);
+  --ink: var(--contrast-foreground);
+  --ink-muted: var(--contrast-muted-foreground);
+  --ink-faint: color-mix(in srgb, var(--contrast-muted-foreground) 65%, var(--background));
+  --line: var(--contrast-border);
+  --accent-ink: var(--primary);
+  --accent-soft: color-mix(in srgb, var(--primary) 12%, var(--background));
+}
+
 /* Theme files are expressed in app color roles and mapped to the existing
    semantic surface tokens here. Keep this block after the sidebar-version
    compatibility overrides so both navigation implementations receive the
@@ -1953,6 +2037,53 @@ code {
 .composer-tiptap ul,
 .composer-tiptap ol {
   margin: 0.65rem 0;
+}
+
+/* Assistant replies read as prose in the reading face. Code, tables and chips
+   keep the UI faces so dense content stays scannable. */
+.assistant-prose .chat-markdown {
+  font-family: var(--font-reading);
+  font-size: 1.0625rem;
+  line-height: 1.75rem;
+  color: var(--ink);
+}
+
+.assistant-prose .chat-markdown :is(p, ul, ol, blockquote, pre, .chat-markdown-table-container) {
+  margin: 0.85rem 0;
+}
+
+.assistant-prose .chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.assistant-prose .chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.assistant-prose .chat-markdown li + li {
+  margin-top: 0.3rem;
+}
+
+.assistant-prose .chat-markdown :not(pre) > code {
+  font-size: 0.8em;
+}
+
+.assistant-prose .chat-markdown :is(table, .chat-markdown-codeblock, .chat-markdown-file-link) {
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+
+.assistant-prose .chat-markdown pre {
+  line-height: 1.5;
+}
+
+.assistant-prose .chat-markdown table {
+  font-size: 0.875rem;
+}
+
+[data-user-message-bubble] .chat-markdown {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
 }
 
 .chat-markdown-math-display .katex-display {

@@ -66,6 +66,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
+import { usePowerFeatures } from "../powerFeatures";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -425,6 +426,8 @@ export function AppSidebarLayout({
   const pathname = useLocation({ select: (location) => location.pathname });
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
+  // Without power features there is no top bar: the sidebar runs full height and the toggle floats.
+  const showTopBar = usePowerFeatures();
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
@@ -452,8 +455,8 @@ export function AppSidebarLayout({
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
-    // The sidebar toggle lives in the top bar, so headers no longer clear a floating control.
-    "--workspace-titlebar-content-left": "var(--workspace-gutter-start)",
+    // With the top bar the toggle lives there, so headers need not clear a floating control.
+    ...(showTopBar ? { "--workspace-titlebar-content-left": "var(--workspace-gutter-start)" } : {}),
     ...windowControlsInsetStyle,
   } as CSSProperties;
 
@@ -465,7 +468,14 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
-        {showSidebar ? <TopBar leading={<SidebarControl showSidebar />} /> : null}
+        {showSidebar && showTopBar ? <TopBar leading={<SidebarControl showSidebar />} /> : null}
+        {showSidebar && !showTopBar ? (
+          <div className="pointer-events-none fixed top-0 left-(--workspace-controls-left) z-30 flex h-(--workspace-topbar-height) items-center">
+            <div className="pointer-events-auto">
+              <SidebarControl showSidebar />
+            </div>
+          </div>
+        ) : null}
         <div className="flex min-h-0 min-w-0 flex-1">
           {showSidebar ? (
             <>
@@ -486,7 +496,11 @@ export function AppSidebarLayout({
                   storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                   onResize: setSidebarWidth,
                 }}
-                className="top-(--workspace-topbar-height)! h-[calc(100svh-var(--workspace-topbar-height))]!"
+                className={
+                  showTopBar
+                    ? "top-(--workspace-topbar-height)! h-[calc(100svh-var(--workspace-topbar-height))]!"
+                    : undefined
+                }
                 style={windowControlsInsetStyle}
               >
                 <ThreadSidebar routeReveal={sidebarRouteReveal} />

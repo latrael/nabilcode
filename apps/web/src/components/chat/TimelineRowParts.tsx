@@ -16,11 +16,7 @@ import {
   deriveProviderInstanceEntries,
 } from "../../providerInstances";
 import { serverEnvironment } from "../../state/server";
-import {
-  formatChatTimestampTooltip,
-  formatDayAwareTimestamp,
-  formatShortTimestamp,
-} from "../../timestampFormat";
+import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { providerTextColor } from "./ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
@@ -146,6 +142,58 @@ const assistantAuthorPresentationAtom = Atom.family((key: string) =>
   }).pipe(Atom.withLabel("assistant-author-presentation")),
 );
 
+export function useProviderModelPresentation(
+  environmentId: EnvironmentId,
+  providerInstanceId: ProviderInstanceId | null,
+  model: string | null,
+): AssistantAuthorPresentation {
+  return useAtomValue(
+    assistantAuthorPresentationAtom(
+      `${environmentId}\u0000${providerInstanceId ?? ""}\u0000${model ?? ""}`,
+    ),
+  );
+}
+
+type ProviderDotTone = "claude" | "codex" | "antigravity";
+
+const PROVIDER_DOT_CLASS: Record<ProviderDotTone, string> = {
+  claude: "bg-provider-claude",
+  codex: "bg-provider-codex",
+  antigravity: "bg-provider-antigravity",
+};
+
+function providerDotTone(
+  driverKind: ProviderDriverKind | null,
+  handle: string | null,
+): ProviderDotTone | null {
+  if (handle === "@gemini" || driverKind === "antigravity") return "antigravity";
+  if (driverKind === "claudeAgent") return "claude";
+  if (driverKind === "codex") return "codex";
+  return null;
+}
+
+/** Primary providers wear the thread palette's tints; others keep their brand color. */
+export function ProviderDot({
+  driverKind,
+  handle = null,
+}: {
+  readonly driverKind: ProviderDriverKind | null;
+  readonly handle?: string | null;
+}) {
+  const tone = providerDotTone(driverKind, handle);
+  const brand = tone === null && driverKind ? providerTextColor(driverKind) : {};
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-block size-2 shrink-0 rounded-full",
+        tone ? PROVIDER_DOT_CLASS[tone] : cn("bg-current", brand.className ?? "text-ink-faint"),
+      )}
+      style={brand.style}
+    />
+  );
+}
+
 export function AssistantAuthorHeader({
   environmentId,
   providerInstanceId,
@@ -155,82 +203,22 @@ export function AssistantAuthorHeader({
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
 }) {
-  const presentation = useAtomValue(
-    assistantAuthorPresentationAtom(
-      `${environmentId}\u0000${providerInstanceId ?? ""}\u0000${model ?? ""}`,
-    ),
-  );
-  const labelColor = presentation.driverKind ? providerTextColor(presentation.driverKind) : {};
-  const handle = presentation.handle.replace(/^@/, "");
-  const color =
-    handle === "codex"
-      ? "text-channel-codex"
-      : handle === "claude"
-        ? "text-channel-claude"
-        : handle === "gemini"
-          ? "text-channel-gemini"
-          : (labelColor.className ?? "text-foreground");
+  const presentation = useProviderModelPresentation(environmentId, providerInstanceId, model);
+  const providerLabel = presentation.handle === "@gemini" ? "Gemini" : presentation.displayName;
   return (
     <h3
       data-assistant-author-header=""
       data-provider-handle={presentation.handle}
-      className="inline text-13"
+      className="mb-2 flex min-w-0 items-center gap-1.5 font-sans text-12_5 font-normal text-ink-muted select-none"
     >
-      <span
-        className={cn("mr-1.5 font-bold", color)}
-        style={
-          handle === "codex" || handle === "claude" || handle === "gemini"
-            ? undefined
-            : labelColor.style
-        }
-      >
-        {handle}
+      <ProviderDot driverKind={presentation.driverKind} handle={presentation.handle} />
+      <span className="truncate">
+        {providerLabel}
+        {presentation.modelLabel ? ` · ${presentation.modelLabel}` : null}
       </span>
-      {presentation.modelLabel ? (
-        <span className="mr-1.5 text-10_5 font-medium text-muted-foreground/70">
-          {presentation.modelLabel}
-        </span>
-      ) : null}
     </h3>
   );
 }
-
-export function CompactMessageRow({
-  createdAt,
-  timestampFormat,
-  children,
-}: {
-  createdAt: string;
-  timestampFormat: TimestampFormat;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      data-compact-message-row=""
-      className="group/compact-message relative flex min-w-0 items-baseline gap-2.5 py-channel-message pr-5 pl-3 text-13 leading-channel hover:bg-foreground/[0.025]"
-    >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <time
-              dateTime={createdAt}
-              className="w-[58px] shrink-0 text-right text-2xs whitespace-nowrap text-muted-foreground/70 tabular-nums"
-            />
-          }
-        >
-          {formatShortTimestamp(createdAt, timestampFormat)}
-        </TooltipTrigger>
-        <TooltipPopup>{formatChatTimestampTooltip(createdAt, timestampFormat)}</TooltipPopup>
-      </Tooltip>
-      <div className="min-w-0 max-w-[820px] flex-1 [&_.chat-markdown]:inline [&_.chat-markdown>p:first-child]:inline">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-export const MESSAGE_ACTIONS_CLASS =
-  "absolute -top-2 right-4 z-10 flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5 opacity-0 shadow-sm group-hover/compact-message:opacity-100 group-focus-within/compact-message:opacity-100 focus-within:opacity-100 pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:w-fit pointer-coarse:opacity-100";
 
 export function TimelineRowTimestamp({
   createdAt,

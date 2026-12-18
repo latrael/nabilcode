@@ -685,7 +685,6 @@ function WorkGroupHeader(props: {
 }) {
   return (
     <WorkLogButton
-      pill="default"
       aria-label={props.failed ? `${props.label}, tool call failed` : props.label}
       aria-expanded={props.expanded}
       onClick={props.onToggle}
@@ -693,16 +692,21 @@ function WorkGroupHeader(props: {
         <ToolActivityIconView
           icon={props.toolIcon}
           fallbackName={props.iconName}
-          className="size-4 shrink-0 stroke-2 text-icon-muted"
-          muted
+          className={cn(
+            "size-3.5 shrink-0 stroke-2",
+            props.failed ? failedToolIconClassName : "text-ink-faint",
+          )}
+          muted={!props.failed}
         />
       }
-      label={<span className="block truncate text-xs">{props.label}</span>}
-      trailing={
-        <ChevronRightIcon
-          aria-hidden
-          className={cn("size-3 shrink-0", props.expanded && "rotate-90")}
-        />
+      label={
+        <span className="flex min-w-0 items-center gap-1 text-13 text-ink-muted group-hover/timeline-row:text-ink">
+          <span className="truncate">{props.label}</span>
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3 shrink-0 text-ink-faint", props.expanded && "rotate-90")}
+          />
+        </span>
       }
     />
   );

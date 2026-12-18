@@ -66,7 +66,7 @@ function ThreadBranchChip(props: { readonly threadRef: ScopedThreadRef }) {
 }
 
 /** Shown while agents get Cabinet's MCP tools. */
-function CabinetContextChip(props: { readonly threadRef: ScopedThreadRef }) {
+export function CabinetContextChip(props: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const active = useCabinetContextActive(props.threadRef.environmentId);
   if (!active) return null;

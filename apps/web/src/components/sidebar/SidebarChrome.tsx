@@ -37,6 +37,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { usePowerFeatures } from "../../powerFeatures";
+import { SidebarCabinetStatus, SidebarUsageIndicator } from "~/cabinet/sidebar/SidebarFooterStatus";
 
 /** Phone-only: the sidebar sheet's close trigger. The brand, history and badge live in the top bar. */
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -69,6 +70,20 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     </div>
   );
 });
+
+/** Desktop only, and only without the top bar: the brand, clear of the floating sidebar toggle. */
+export function SidebarBrandRow({ isElectron }: { isElectron: boolean }) {
+  return (
+    <div
+      className={cn(
+        "hidden h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-titlebar-content-left) md:flex",
+        isElectron && "drag-region",
+      )}
+    >
+      <SidebarBrandMark onBackdrop={false} />
+    </div>
+  );
+}
 
 export function SidebarBrandWidthProbe({
   isElectron,
@@ -226,6 +241,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          <SidebarCabinetStatus />
+          <SidebarUsageIndicator />
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label="Settings"

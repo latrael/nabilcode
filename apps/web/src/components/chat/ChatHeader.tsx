@@ -1,9 +1,11 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -45,13 +47,95 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
-import { ThreadHeaderChips } from "../../cabinet/board/cards/ThreadHeaderChips";
+import { CabinetContextChip } from "../../cabinet/board/cards/ThreadHeaderChips";
+import { useDiffPanelStore } from "../../diffPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { resolveChangesTotals } from "../GitActionsControl.logic";
+import { useEnvironmentQuerySelector } from "../../state/query";
+import { vcsEnvironment } from "../../state/vcs";
+import { DiffStatLabel, hasNonZeroStat } from "./DiffStatLabel";
+import { ProviderDot, useProviderModelPresentation } from "./TimelineRowParts";
 import { usePowerFeatures } from "~/powerFeatures";
 import { TeamStrip } from "./TeamStrip";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { settleSuggestionLabel } from "./settleSuggestion.logic";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
+
+/** The thread's current model: the one its next turn runs on. */
+function HeaderModelLabel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly model: string;
+}) {
+  const presentation = useProviderModelPresentation(
+    props.environmentId,
+    props.providerInstanceId,
+    props.model,
+  );
+  return (
+    <span
+      data-thread-header-model=""
+      className="inline-flex min-w-0 shrink items-center gap-1.5 text-12_5 text-ink-muted"
+    >
+      <ProviderDot driverKind={presentation.driverKind} handle={presentation.handle} />
+      <span className="truncate">{presentation.modelLabel ?? presentation.displayName}</span>
+    </span>
+  );
+}
+
+const statusOrNull = <A, E>(result: AsyncResult.AsyncResult<A, E>) =>
+  AsyncResult.getOrElse(result, () => null);
+
+/** Branch and working changes, shown only for threads in a git workspace. */
+function HeaderGitChips(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly branch: string | null;
+  readonly onOpenDiff: () => void;
+}) {
+  const status = useEnvironmentQuerySelector(
+    vcsEnvironment.status({ environmentId: props.environmentId, input: { cwd: props.cwd } }),
+    statusOrNull,
+  );
+  if (status === null || !status.isRepo) return null;
+  const branch = props.branch ?? status.refName;
+  const totals = resolveChangesTotals(status);
+  const stat = totals ? { additions: totals.insertions, deletions: totals.deletions } : null;
+  return (
+    <span className="flex min-w-0 shrink-[2] items-center gap-1.5">
+      {branch ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className="inline-flex h-6 min-w-0 items-center rounded-full border border-line bg-surface px-2.5 font-mono text-2xs text-ink-muted" />
+            }
+          >
+            <span className="truncate">⎇ {branch}</span>
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{branch}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {stat && hasNonZeroStat(stat) ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label="Open changes"
+                onClick={props.onOpenDiff}
+                className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-full border border-line bg-surface px-2.5 text-2xs hover:border-ink-faint focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
+            <DiffStatLabel additions={stat.additions} deletions={stat.deletions} layout="inline" />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">Open changes</TooltipPopup>
+        </Tooltip>
+      ) : null}
+    </span>
+  );
+}
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -66,12 +150,6 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
-}
-
-function formatChannelTitle(title: string): string {
-  const trimmed = title.trim();
-  if (trimmed.length === 0) return title;
-  return trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
 }
 
 function resolveRenameCommit(input: {
@@ -98,7 +176,8 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
-  const activeProjectName = activeProject?.isScratch ? "No project" : activeProject?.title;
+  const activeProjectName =
+    activeProject && !activeProject.isScratch ? activeProject.title : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -121,7 +200,7 @@ export const ChatHeader = memo(function ChatHeader({
   const [cleaningOutThreadKey, setCleaningOutThreadKey] = useState<string | null>(null);
   const activeThreadKey = `${activeThreadEnvironmentId}:${activeThreadId}`;
   const cleaningOut = cleaningOutThreadKey === activeThreadKey;
-  const hasChannelHistory =
+  const hasThreadHistory =
     (threadProjection?.projection.messages.length ?? 0) > 0 ||
     (threadProjection?.projection.visibleTurnItems.length ?? 0) > 0 ||
     (threadShell?.visibleItemCount ?? 0) > 0 ||
@@ -137,8 +216,13 @@ export const ChatHeader = memo(function ChatHeader({
         run.status === "waiting",
     ) ??
       false);
-  const canShowCleanOut = isServerThread && canOperateThread && hasChannelHistory;
-  const displayChannelTitle = formatChannelTitle(activeThreadTitle);
+  const canShowCleanOut = isServerThread && canOperateThread && hasThreadHistory;
+  const gitCwd =
+    activeProjectName === undefined ? null : (threadShell?.worktreePath ?? activeProjectCwd);
+  const openWorkingDiff = () => {
+    useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
+    useRightPanelStore.getState().open(activeThreadRef, "diff");
+  };
   const { settleThread } = useThreadActions();
   const settleLabel =
     isServerThread && canOperateThread && threadShell
@@ -186,7 +270,7 @@ export const ChatHeader = memo(function ChatHeader({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "Failed to clean out channel",
+          title: "Failed to clean out thread",
           description: error instanceof Error ? error.message : "An error occurred.",
         });
       }
@@ -345,14 +429,14 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex h-11 min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "flex h-11 min-w-0 flex-1 items-center gap-2.5",
         rightPanelOpen ? "pr-10" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
         ariaLabel="Thread breadcrumb"
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className="shrink overflow-clip [overflow-clip-margin:2px]"
       >
         {parentThreadLink ? (
           <>
@@ -394,7 +478,7 @@ export const ChatHeader = memo(function ChatHeader({
               autoFocus
               dir="auto"
               aria-label="Thread title"
-              className="min-w-0 flex-1 rounded-sm bg-transparent text-13 font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+              className="min-w-0 flex-1 rounded-sm bg-transparent text-14_5 font-semibold text-ink outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
               defaultValue={renamingTitle}
               onBlur={(event) => {
                 if (renameCommittedRef.current) return;
@@ -424,27 +508,21 @@ export const ChatHeader = memo(function ChatHeader({
                   />
                 }
               >
-                <h2
-                  className="min-w-0 text-14_5 font-bold tracking-tight"
-                  dir={textDirection(activeThreadTitle)}
-                >
+                <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                   <span
                     data-slot="workspace-breadcrumb-text"
-                    className="block truncate text-14_5 font-bold tracking-tight"
+                    className="block truncate text-14_5 font-semibold text-ink"
                   >
-                    <span aria-hidden className="mr-1.5 font-medium text-muted-foreground/70">
-                      #
-                    </span>
-                    {displayChannelTitle.replace(/^#\s*/, "")}
+                    {activeThreadTitle}
                   </span>
                 </h2>
                 <ChevronDownIcon
                   aria-hidden
                   data-thread-title-chevron
-                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                  className="size-3.5 shrink-0 text-ink-faint opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
                 />
               </TooltipTrigger>
-              <TooltipPopup side="top">{displayChannelTitle}</TooltipPopup>
+              <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
             </Tooltip>
           ) : (
             <Tooltip>
@@ -459,15 +537,12 @@ export const ChatHeader = memo(function ChatHeader({
               >
                 <span
                   data-slot="workspace-breadcrumb-text"
-                  className="block truncate text-14_5 font-bold tracking-tight"
+                  className="block truncate text-14_5 font-semibold text-ink"
                 >
-                  <span aria-hidden className="mr-1.5 font-medium text-muted-foreground/70">
-                    #
-                  </span>
-                  {displayChannelTitle.replace(/^#\s*/, "")}
+                  {activeThreadTitle}
                 </span>
               </TooltipTrigger>
-              <TooltipPopup side="top">{displayChannelTitle}</TooltipPopup>
+              <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
             </Tooltip>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
@@ -481,8 +556,11 @@ export const ChatHeader = memo(function ChatHeader({
             </Tooltip>
           ) : null}
         </WorkspaceBreadcrumbItem>
-        {activeProject ? (
-          <WorkspaceBreadcrumbItem className="shrink">
+        <WorkspaceBreadcrumbItem className="shrink font-normal text-ink-muted">
+          <span aria-hidden className="me-1.5">
+            ·
+          </span>
+          {activeProjectName !== undefined ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -490,39 +568,57 @@ export const ChatHeader = memo(function ChatHeader({
                     type="button"
                     aria-label={`New thread in ${activeProjectName}`}
                     onClick={onNewThreadInProject}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-full bg-muted px-1.75 py-px text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm hover:text-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
               >
                 <MiddleTruncate
                   data-slot="workspace-breadcrumb-text"
-                  value={activeProjectName ?? ""}
+                  value={activeProjectName}
                   showTitle={false}
                   variant="cap-aligned"
                 />
               </TooltipTrigger>
               <TooltipPopup side="top">New thread in {activeProjectName}</TooltipPopup>
             </Tooltip>
-          </WorkspaceBreadcrumbItem>
-        ) : (
-          <WorkspaceBreadcrumbItem>
-            <span className="shrink-0 rounded-full bg-muted px-1.75 py-px text-2xs text-muted-foreground">
-              General
-            </span>
-          </WorkspaceBreadcrumbItem>
-        )}
+          ) : (
+            <span data-slot="workspace-breadcrumb-text">Chat</span>
+          )}
+        </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread && threadShell ? (
+        <HeaderModelLabel
+          environmentId={activeThreadEnvironmentId}
+          providerInstanceId={threadShell.modelSelection.instanceId}
+          model={threadShell.modelSelection.model}
+        />
+      ) : null}
+      {isServerThread && gitCwd !== null ? (
+        <HeaderGitChips
+          environmentId={activeThreadEnvironmentId}
+          cwd={gitCwd}
+          branch={threadShell?.branch ?? null}
+          onOpenDiff={openWorkingDiff}
+        />
+      ) : null}
+      <span aria-hidden className="flex-1" />
       {settleLabel !== null ? (
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost-muted"
-          aria-label="Settle thread"
-          onClick={handleSettle}
-        >
-          <CheckCircle2Icon aria-hidden />
-          <span>{settleLabel}</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label="Settle thread"
+                onClick={handleSettle}
+              />
+            }
+          >
+            <CheckCircle2Icon aria-hidden />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{settleLabel}</TooltipPopup>
+        </Tooltip>
       ) : null}
       {canShowCleanOut ? (
         <Tooltip>
@@ -530,26 +626,25 @@ export const ChatHeader = memo(function ChatHeader({
             render={
               <Button
                 type="button"
-                size="xs"
+                size="icon-xs"
                 variant="ghost-muted"
-                aria-label="Clean out channel"
+                aria-label="Clean out thread"
                 disabled={hasActiveRun || cleaningOut}
                 onClick={handleCleanOut}
               />
             }
           >
             <EraserIcon aria-hidden />
-            <span>Clean out</span>
           </TooltipTrigger>
           <TooltipPopup side="bottom">
-            Clean out channel history and reset agent context
+            Clear this thread's history and reset agent context
           </TooltipPopup>
         </Tooltip>
       ) : null}
+      {isServerThread ? <CabinetContextChip threadRef={activeThreadRef} /> : null}
       {isServerThread && showPowerFeatures ? (
         <TeamStrip environmentId={activeThreadEnvironmentId} threadId={activeThreadId} />
       ) : null}
-      {isServerThread ? <ThreadHeaderChips threadRef={activeThreadRef} /> : null}
       {isServerThread && showPowerFeatures ? (
         <GuestShareIndicator threadRef={activeThreadRef} />
       ) : null}

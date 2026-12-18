@@ -59,6 +59,8 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
   threadCount: number;
   containsActiveThread: boolean;
   canPin: boolean;
+  /** Power features: terminals, Cabinet linking, memory badge and thread count. */
+  power: boolean;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   /** Right-click menu: New terminal choices and Hide project. `direct` starts the only terminal without a menu. */
@@ -79,14 +81,15 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
   const proposalCount = useProjectProposalCount(group.environmentId, group.id);
   const [ingestOpen, setIngestOpen] = useState(false);
   const canOpenTerminal =
-    useEnvironmentsWithScope(group.memberProjects, AuthTerminalOperateScope).size > 0;
+    useEnvironmentsWithScope(group.memberProjects, AuthTerminalOperateScope).size > 0 &&
+    props.power;
   return (
-    <div className="group/project mx-1.5 flex h-[26px] items-center rounded-md hover:bg-sidebar-row-hover">
+    <div className="group/project mx-1.5 flex h-8 items-center rounded-lg hover:bg-sidebar-row-hover">
       <button
         type="button"
         data-sidebar-row={group.projectKey}
         aria-expanded={expanded}
-        className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {
           // Hide project archives the project, which needs the same access as pinning.
@@ -104,7 +107,7 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
         />
         <span
           className={cn(
-            "min-w-0 truncate text-2xs font-semibold tracking-wide uppercase",
+            "min-w-0 truncate text-13 font-semibold",
             props.containsActiveThread
               ? "text-sidebar-foreground"
               : "text-sidebar-muted-foreground",
@@ -119,7 +122,7 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
             <PinOffIcon />
           </RowAction>
         ) : null}
-        {linked ? (
+        {props.power && linked ? (
           <RowAction
             label={gt("Linked to Cabinet. Re-ingest docs")}
             onClick={() => setIngestOpen(true)}
@@ -127,10 +130,14 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
             <LinkIcon />
           </RowAction>
         ) : null}
-        <MemoryBadge count={proposalCount} />
-        <span className="min-w-4 text-right text-2xs tabular-nums text-sidebar-muted-foreground">
-          {props.threadCount}
-        </span>
+        {props.power ? (
+          <>
+            <MemoryBadge count={proposalCount} />
+            <span className="min-w-4 text-right text-2xs tabular-nums text-sidebar-muted-foreground">
+              {props.threadCount}
+            </span>
+          </>
+        ) : null}
         <div
           className={cn(
             "absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-md bg-sidebar-row-hover pr-1 pl-1",
@@ -148,7 +155,7 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
               <TerminalIcon />
             </RowAction>
           ) : null}
-          <RowAction label={gt("New channel")} onClick={() => props.onNewThread(group)}>
+          <RowAction label={gt("New thread")} onClick={() => props.onNewThread(group)}>
             <PlusIcon />
           </RowAction>
           {props.canPin && !group.pinned ? (
@@ -156,7 +163,7 @@ export const CabinetProjectRow = memo(function CabinetProjectRow(props: {
               <PinIcon />
             </RowAction>
           ) : null}
-          {linked ? null : (
+          {linked || !props.power ? null : (
             <RowAction label={gt("Ingest into Cabinet")} onClick={() => setIngestOpen(true)}>
               <LibraryIcon />
             </RowAction>

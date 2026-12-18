@@ -2,14 +2,18 @@ import {
   ContextHandoffId,
   ProviderInstanceId,
   RunId,
+  ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  modelSwitchDividerLabel,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
+  trimmedHandoffMessageCount,
   type HandoffTimelineRun,
 } from "./handoff.ts";
 
@@ -259,5 +263,77 @@ describe("model switch change", () => {
         [],
       ),
     ).toBeNull();
+  });
+});
+
+describe("model switch divider", () => {
+  const message = (index: number) => ({
+    role: "user" as const,
+    text: `message ${index}`,
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    itemId: TurnItemId.make(`item-${index}`),
+    providerThreadId: null,
+    status: "completed",
+    kind: "message",
+  });
+  const history = (messages: number, omittedItems: number) => ({
+    messages: Array.from({ length: messages }, (_, index) => message(index)),
+    coverage: "runs 1-9",
+    omittedItems,
+  });
+
+  it("names the destination and says the whole context came along", () => {
+    expect(
+      modelSwitchDividerLabel({
+        provider: "Codex",
+        model: "GPT-5.5",
+        carriedMessages: trimmedHandoffMessageCount({ history: history(12, 0) }),
+      }),
+    ).toBe("Switched to Codex · GPT-5.5, context carried over");
+  });
+
+  it("counts the carried messages when the token cap trimmed the handoff", () => {
+    expect(
+      modelSwitchDividerLabel({
+        provider: "Claude",
+        model: "Opus 4.6",
+        carriedMessages: trimmedHandoffMessageCount({ history: history(40, 17) }),
+      }),
+    ).toBe("Switched to Claude · Opus 4.6, last 40 messages carried over");
+  });
+
+  it("counts what delivery sent when delivery trimmed further", () => {
+    expect(
+      trimmedHandoffMessageCount({
+        history: history(40, 0),
+        delivery: {
+          nativeThreadId: "native",
+          status: "injected",
+          itemIds: Array.from({ length: 25 }, (_, index) => TurnItemId.make(`item-${index}`)),
+          omittedItemIds: [TurnItemId.make("item-39")],
+        },
+      }),
+    ).toBe(25);
+  });
+
+  it("treats a legacy handoff without history as carrying the context", () => {
+    expect(trimmedHandoffMessageCount({})).toBeNull();
+    expect(trimmedHandoffMessageCount(null)).toBeNull();
+  });
+
+  it("keeps the effort with the model and words pending and failed switches", () => {
+    expect(modelSwitchDividerLabel({ provider: "Claude", model: "Opus 4.6", effort: "High" })).toBe(
+      "Switched to Claude · Opus 4.6 (High), context carried over",
+    );
+    expect(modelSwitchDividerLabel({ provider: "Antigravity", status: "pending" })).toBe(
+      "Switching to Antigravity, carrying context over",
+    );
+    expect(
+      modelSwitchDividerLabel({ provider: "Antigravity", model: "Gemini 3", status: "failed" }),
+    ).toBe("Switch to Antigravity · Gemini 3 failed: context was not carried over");
+    expect(modelSwitchDividerLabel({ provider: "Codex", carriedMessages: 1 })).toBe(
+      "Switched to Codex, last message carried over",
+    );
   });
 });

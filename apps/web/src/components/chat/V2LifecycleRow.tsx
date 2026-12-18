@@ -15,18 +15,21 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  modelSwitchDividerLabel,
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
   resolveModelSwitchChange,
+  trimmedHandoffMessageCount,
 } from "@t3tools/client-runtime/handoff";
+import { useV2ItemSupport } from "../../state/v2ItemSupport";
+import { ProviderDot } from "./TimelineRowParts";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   ProviderDriverKind,
-  type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
   type OrchestrationV2TurnItem,
@@ -35,6 +38,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ThreadId,
+  type TurnItemId,
   type EnvironmentId,
   type NodeId,
   type ScopedThreadRef,
@@ -44,14 +48,12 @@ import {
   BotIcon,
   ChevronRightIcon,
   CircleStopIcon,
-  ArrowRightLeftIcon,
-  ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
   MessageSquareIcon,
 } from "lucide-react";
 
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
@@ -62,7 +64,7 @@ import {
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
-import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince, teamTaskCaption } from "./V2LifecycleRow.logic";
@@ -93,6 +95,8 @@ export function V2LifecycleRow(props: {
     return (
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
+        threadId={item.threadId}
+        itemId={item.id}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
         failed={item.status === "failed"}
       />
@@ -611,15 +615,31 @@ function SubagentTimelineTooltip(
 
 function EnvironmentHandoffRow({
   environmentId,
+  threadId,
+  itemId,
   ...props
 }: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
   readonly endpoints: HandoffEndpoints;
   readonly failed: boolean;
 }) {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
-  return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
+  const { contextHandoff } = useV2ItemSupport({
+    environmentId,
+    sourceThreadId: threadId,
+    sourceItemId: itemId,
+  });
+  return (
+    <HandoffRow
+      {...props}
+      environmentId={environmentId}
+      providers={providers}
+      carriedMessages={trimmedHandoffMessageCount(contextHandoff)}
+    />
+  );
 }
 
 /** Marks where `/clear` or an automation started a new provider session in this thread. */
@@ -627,7 +647,58 @@ export function FreshSessionRow() {
   return <TimelineSystemDivider label="New session" icon={EraserIcon} />;
 }
 
-/** A same-harness model or effort change. Shows only what changed. */
+function useProviderEntries(
+  environmentId: EnvironmentId,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ProviderInstanceEntry> {
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const derived = deriveProviderInstanceEntries(providers);
+  return settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+}
+
+function describeSwitchTarget(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  instanceId: ProviderInstanceId,
+  model: string | undefined,
+) {
+  const entry = entries.find((candidate) => candidate.instanceId === instanceId);
+  const slug = model?.trim();
+  const providerModel = slug
+    ? entry?.models.find((candidate) => candidate.slug === slug)
+    : undefined;
+  return {
+    driverKind: entry?.driverKind ?? ProviderDriverKind.make(instanceId),
+    provider: entry?.displayName ?? instanceId,
+    model: providerModel ? getTriggerDisplayModelName(providerModel, entry?.driverKind) : slug,
+  };
+}
+
+function ModelSwitchDivider(props: {
+  readonly label: string;
+  readonly driverKind?: ProviderDriverKind | undefined;
+  readonly failed?: boolean | undefined;
+}) {
+  return (
+    <div
+      role="separator"
+      aria-label={props.label}
+      data-model-switch-divider=""
+      className={cn(
+        "flex min-w-0 items-center gap-3 py-2 text-12_5 before:h-px before:flex-1 after:h-px after:flex-1",
+        props.failed
+          ? "text-destructive before:bg-destructive/30 after:bg-destructive/30"
+          : "text-ink-muted before:bg-line after:bg-line",
+      )}
+    >
+      <span className="flex min-w-0 max-w-[85%] items-center gap-1.5">
+        {props.driverKind ? <ProviderDot driverKind={props.driverKind} /> : null}
+        <span className="min-w-0 truncate">{props.label}</span>
+      </span>
+    </div>
+  );
+}
+
+/** A same-harness model or effort change. The harness keeps its own context. */
 export function ModelSwitchRow(props: {
   readonly environmentId: EnvironmentId;
   readonly modelSwitch: OrchestrationV2ModelSwitch;
@@ -635,120 +706,43 @@ export function ModelSwitchRow(props: {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
     EMPTY_SERVER_PROVIDERS;
+  const entries = useProviderEntries(props.environmentId, providers);
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
   if (change === null) return null;
-  const describe = (selection: ModelSelection, effort: string | undefined) => {
-    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName = model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
-  };
-  const { from, to } = props.modelSwitch;
+  if (!change.modelChanged) {
+    return <ModelSwitchDivider label={`Effort → ${change.effort?.to ?? ""}`} />;
+  }
+  const { to } = props.modelSwitch;
+  const target = describeSwitchTarget(entries, to.instanceId, to.model);
   return (
-    <TimelineSystemDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+    <ModelSwitchDivider
+      label={modelSwitchDividerLabel({ ...target, effort: change.effort?.to })}
+      driverKind={target.driverKind}
     />
   );
 }
 
+/** A cross-harness switch: the thread's context was handed to another provider. */
 export function HandoffRow(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly carriedMessages?: number | null | undefined;
   readonly pending?: boolean;
   readonly failed?: boolean;
 }) {
-  const { from: fromEndpoints, to } = props.endpoints;
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
-  const derived = deriveProviderInstanceEntries(props.providers);
-  const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+  const entries = useProviderEntries(props.environmentId, props.providers);
+  const { to } = props.endpoints;
+  const target = describeSwitchTarget(entries, to.instanceId, to.model);
   return (
-    <TimelineSystemDivider
-      label={props.pending ? "Context handoff pending" : "Context handoff"}
-      icon={ArrowRightLeftIcon}
-      showDetailSeparator={false}
-      tone={props.failed ? "danger" : "neutral"}
-      detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
-          {fromEndpoints.map((endpoint, index) => (
-            <span
-              key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
-              className="inline-flex min-w-0 items-center"
-            >
-              <HandoffEndpoint
-                entries={entries}
-                instanceId={endpoint.instanceId}
-                model={endpoint.model}
-              />
-              {index < fromEndpoints.length - 1 ? (
-                <span aria-hidden="true" className="ml-0.5">
-                  ,
-                </span>
-              ) : null}
-            </span>
-          ))}
-          {fromEndpoints.length > 0 ? (
-            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-          ) : null}
-          <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
-        </span>
-      }
+    <ModelSwitchDivider
+      label={modelSwitchDividerLabel({
+        ...target,
+        carriedMessages: props.carriedMessages,
+        status: props.failed ? "failed" : props.pending ? "pending" : "done",
+      })}
+      driverKind={target.driverKind}
+      failed={props.failed}
     />
-  );
-}
-
-function HandoffEndpoint(props: {
-  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
-  readonly instanceId: ProviderInstanceId;
-  readonly model?: string | undefined;
-}) {
-  const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
-  const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
-  const model = props.model?.trim();
-  const providerModel =
-    model === undefined || model.length === 0
-      ? undefined
-      : entry?.models.find((candidate) => candidate.slug === model);
-  const label =
-    providerModel !== undefined
-      ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
-      : model !== undefined && model.length > 0
-        ? model
-        : (entry?.displayName ?? props.instanceId);
-  const labelColor = providerTextColor(
-    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
-  );
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            tabIndex={0}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <ProviderInstanceIcon
-              driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
-              displayName={entry?.displayName ?? props.instanceId}
-              accentColor={entry?.accentColor}
-              acpRegistryAgentId={entry?.acpRegistryAgentId}
-              acpRegistryIconUrl={entry?.acpRegistryIconUrl}
-              showBadge={showBadge}
-              size="compact"
-              iconClassName={cn(showBadge && "opacity-60")}
-              indicatorBackground="var(--background)"
-            />
-            <span
-              className={cn("truncate font-medium", labelColor.className)}
-              style={labelColor.style}
-            >
-              {label}
-            </span>
-          </span>
-        }
-      />
-      <TooltipPopup>
-        {entry?.displayName ?? props.instanceId} · {label}
-      </TooltipPopup>
-    </Tooltip>
   );
 }

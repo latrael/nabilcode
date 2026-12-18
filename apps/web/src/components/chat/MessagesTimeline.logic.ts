@@ -696,6 +696,24 @@ function viewedImagesRows(
     : [{ kind: "viewed-images", id: `${groupId}:viewed-images`, createdAt, paths }];
 }
 
+/** Assistant rows that open a run's reply, so a mixed thread names each answering model once. */
+export function assistantAuthorRowIds(rows: ReadonlyArray<MessagesTimelineRow>): Set<string> {
+  const ids = new Set<string>();
+  let previousRunId: RunId | null | undefined;
+  for (const row of rows) {
+    if (row.kind !== "message") continue;
+    if (row.message.role === "user") {
+      previousRunId = undefined;
+      continue;
+    }
+    if (row.message.role !== "assistant") continue;
+    const runId = row.message.runId ?? row.projectedItem?.item.runId ?? null;
+    if (previousRunId === undefined || runId !== previousRunId) ids.add(row.id);
+    previousRunId = runId;
+  }
+  return ids;
+}
+
 export function resolveAssistantMessageCopyState({
   text,
   showCopyButton,

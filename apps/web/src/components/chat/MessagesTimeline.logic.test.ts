@@ -27,6 +27,7 @@ import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
+  assistantAuthorRowIds,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   timelineTurnFoldRunIdsByEntryId,
@@ -55,6 +56,44 @@ describe("resolveAssistantMessageCopyState", () => {
       text: "Created [report.xlsx](<outputs/report.xlsx>).\n\nHello World (Document template)",
       visible: true,
     });
+  });
+});
+
+describe("assistantAuthorRowIds", () => {
+  const at = "2026-11-06T00:00:00Z";
+  const message = (
+    id: string,
+    role: "user" | "assistant",
+    runId: string | null,
+  ): MessagesTimelineRow => ({
+    kind: "message",
+    id,
+    createdAt: at,
+    message: {
+      id: MessageId.make(id),
+      role,
+      runId: runId === null ? null : RunId.make(runId),
+      text: id,
+      streaming: false,
+      createdAt: at,
+      updatedAt: at,
+    },
+    showAssistantMeta: false,
+    showAssistantCopyButton: false,
+    assistantCopyStreaming: false,
+  });
+
+  it("names the model once per run, again after each ask and on a run change", () => {
+    const rows = [
+      message("ask-1", "user", null),
+      message("reply-1a", "assistant", "run-1"),
+      { kind: "working", id: "working", createdAt: at } satisfies MessagesTimelineRow,
+      message("reply-1b", "assistant", "run-1"),
+      message("reply-2", "assistant", "run-2"),
+      message("ask-2", "user", null),
+      message("reply-2b", "assistant", "run-2"),
+    ];
+    expect([...assistantAuthorRowIds(rows)]).toEqual(["reply-1a", "reply-2", "reply-2b"]);
   });
 });
 
