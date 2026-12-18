@@ -1438,10 +1438,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          className="flex h-full justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">Send a message to start the conversation.</p>
+          <div className="mt-[18vh] w-full max-w-180 px-7">
+            <h1 className="mb-3 font-reading text-3xl leading-tight tracking-tight text-foreground">
+              What are we working on?
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Pick a model below and start typing. Switch models any time; the thread keeps its
+              context.
+            </p>
+          </div>
         </div>
       </>
     );

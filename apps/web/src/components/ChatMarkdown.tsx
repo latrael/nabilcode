@@ -228,6 +228,7 @@ import {
   isClosedCodeFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
+import { useSaveToCabinet } from "../cabinet/useSaveToCabinet";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
@@ -578,6 +579,9 @@ function useChatMarkdownState({
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const cabinetSave = useSaveToCabinet(environmentId, threadRef);
+  const saveLinkToCabinet =
+    canOperateHost && cabinetSave.available ? cabinetSave.saveLink : undefined;
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
@@ -997,6 +1001,7 @@ function useChatMarkdownState({
     linkedThreadPullRequestFor,
     resolveThreadPullRequest,
     resolvedTheme,
+    saveLinkToCabinet,
     pullRequestsEnabled,
     skills,
     threadRef,
@@ -1162,6 +1167,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       linkedThreadPullRequestFor,
       resolveThreadPullRequest,
       pullRequestsEnabled,
+      saveLinkToCabinet,
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
@@ -1342,6 +1348,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
               openExternal: (target) => api.shell.openExternal(target),
               copyLink: (target) => writeTextToClipboard(target, "link"),
               updateThreadLink: updateThreadPullRequestLink,
+              saveToCabinet: saveLinkToCabinet
+                ? (target) => saveLinkToCabinet(target, plainHastText(node))
+                : undefined,
               reportFailure: (operation, cause) => {
                 reportMarkdownActionFailure({ operation, target: href }, cause);
                 if (

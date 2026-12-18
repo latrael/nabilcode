@@ -16,7 +16,7 @@ Each file you open gets its own tab. Above the file you can open it in its defau
 
 ## The Artifacts library
 
-**Artifacts** in the sidebar lists what your chats made, newest first, grouped by chat, plus files from project threads you've opened since nabilcode started. Use the type filters to narrow the list, and click a file to open it in its thread's pane.
+**Artifacts**, under **Library** in the sidebar, lists what your chats made, newest first, grouped by chat, plus files from project threads you've opened since nabilcode started. Use the type filters to narrow the list, and click a file to open it in its thread's pane.
 
 ## What shows up as a card
 

@@ -351,6 +351,23 @@ describe("shortcutLabelForCommand", () => {
     assert.strictEqual(shortcutLabelForCommand(bindings, "thread.jump.7", "MacIntel"), "⇧⌘1");
   });
 
+  it("prefers the shortcut on the requested key when a command has several", () => {
+    const bindings = compile([
+      { shortcut: modShortcut("n"), command: "chat.new" },
+      { shortcut: modShortcut("o", { shiftKey: true }), command: "chat.new" },
+    ]);
+
+    assert.strictEqual(shortcutLabelForCommand(bindings, "chat.new", "MacIntel"), "⇧⌘O");
+    assert.strictEqual(
+      shortcutLabelForCommand(bindings, "chat.new", { platform: "MacIntel", preferredKey: "n" }),
+      "⌘N",
+    );
+    assert.strictEqual(
+      shortcutLabelForCommand(bindings, "chat.new", { platform: "MacIntel", preferredKey: "x" }),
+      "⇧⌘O",
+    );
+  });
+
   it("respects when-context while resolving labels", () => {
     const bindings = compile([
       { shortcut: modShortcut("d"), command: "diff.toggle" },

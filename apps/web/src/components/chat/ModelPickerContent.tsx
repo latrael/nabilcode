@@ -664,10 +664,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     result = result.filter((m) => matchesLockedProvider(m) && inTab(m));
     if (selectedInstanceId === "all") {
       const sorted = sortProviderModelItems(result, { instanceOrder: allTabInstanceOrder });
+      // Rows group by provider, so the current model leads its own group rather than the list.
       const active = sorted.filter(
         (m) => providerModelKey(m.instanceId, m.slug) === activeModelProviderKey,
       );
-      return [...active, ...sorted.filter((m) => !active.includes(m))];
+      const activeFirst = [...active, ...sorted.filter((m) => !active.includes(m))];
+      return activeFirst.toSorted(
+        (a, b) =>
+          allTabInstanceOrder.indexOf(a.instanceId) - allTabInstanceOrder.indexOf(b.instanceId),
+      );
     }
 
     return sortProviderModelItems(result, {
@@ -771,7 +776,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
       .map((entry) => entry.instanceId),
   );
+  const showProviderGroups =
+    selectedInstanceId === "all" &&
+    !isSearching &&
+    new Set(visibleModels.map((model) => model.instanceId)).size > 1;
   const modelListExtraData = {
+    showProviderGroups,
     badgedInstanceIds,
     favoritesSet,
     modelJumpLabelByKey,
@@ -1040,7 +1050,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
-                return (
+                const previousModel =
+                  index > 0 ? filteredModelByKey.get(filteredItemKeys[index - 1] ?? "") : undefined;
+                const groupLabel =
+                  showProviderGroups && previousModel?.instanceId !== model.instanceId
+                    ? model.instanceDisplayName
+                    : null;
+                const row = (
                   <ModelListRow
                     key={modelKey}
                     index={index}
@@ -1067,6 +1083,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
                   />
+                );
+                if (groupLabel === null) return row;
+                return (
+                  <div key={modelKey}>
+                    <div
+                      className={cn(
+                        "px-2 pb-1 text-xs font-medium text-muted-foreground/80",
+                        index === 0 ? "pt-0.5" : "pt-2.5",
+                      )}
+                      aria-hidden="true"
+                    >
+                      {groupLabel}
+                    </div>
+                    {row}
+                  </div>
                 );
               }}
             />

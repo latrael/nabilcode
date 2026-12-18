@@ -135,6 +135,21 @@ function CabinetSettings({ environmentId }: { readonly environmentId: Environmen
         />
         <SettingsRow
           serverScoped
+          {...searchableSetting("cabinet-enabled")}
+          settingKeys={["cabinet"]}
+          description={<T>Let this environment read and write your Cabinet library.</T>}
+          control={
+            <Switch
+              checked={cabinet.enabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ cabinet: { enabled: Boolean(checked) } })
+              }
+              aria-label={gt("Cabinet")}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
           {...searchableSetting("cabinet-base-url")}
           settingKeys={["cabinet"]}
           description={
@@ -220,27 +235,11 @@ function CabinetSettings({ environmentId }: { readonly environmentId: Environmen
         />
         <AdvancedSettings
           targetIds={[
-            searchableSetting("cabinet-enabled").id,
             searchableSetting("cabinet-mcp-transport").id,
             searchableSetting("cabinet-agent-token").id,
             searchableSetting("cabinet-cli-command").id,
           ]}
         >
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("cabinet-enabled")}
-            settingKeys={["cabinet"]}
-            description={<T>Let this environment read and write your Cabinet library.</T>}
-            control={
-              <Switch
-                checked={cabinet.enabled}
-                onCheckedChange={(checked) =>
-                  updateSettings({ cabinet: { enabled: Boolean(checked) } })
-                }
-                aria-label={gt("Cabinet")}
-              />
-            }
-          />
           {liveStatus === null ? null : (
             <SettingsRow
               title={gt("Agent tools")}

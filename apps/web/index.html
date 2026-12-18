@@ -122,6 +122,20 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          calm: {
+            light: {
+              background: "#f3f5f4",
+              foreground: "#1c2526",
+              accent: "#24577a",
+              chrome: "#e7ece9",
+            },
+            dark: {
+              background: "#151918",
+              foreground: "#e3e8e6",
+              accent: "#7fb0d4",
+              chrome: "#191e1d",
+            },
+          },
           fog: {
             light: {
               background: "#f2f2f2",
@@ -153,6 +167,7 @@
           "ember",
           "iris",
           "fog",
+          "calm",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",
@@ -242,7 +257,7 @@
             "t3-ember": "ember",
             "t3-iris": "iris",
           };
-          // Missing and unrecognized preferences both resolve to Fog, like the runtime.
+          // Missing and unrecognized preferences both resolve to Calm, like the runtime.
           const rawTheme = window.localStorage.getItem("t3code:theme");
           const rawThemeId = LEGACY_THEME_IDS[rawTheme] ?? rawTheme;
           const storedTheme =
@@ -252,7 +267,7 @@
             BUILT_IN_THEME_MODES[rawThemeId] ||
             findCustomTheme(rawThemeId)
               ? rawTheme
-              : "fog";
+              : "calm";
           const isLegacyT3ChatDark = storedTheme === "t3-chat-dark";
           const themeId =
             storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);

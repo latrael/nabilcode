@@ -11,6 +11,7 @@ import {
   publishedThemeDefinitions,
   resolveThemeAppearance,
   T3_CHAT_THEME,
+  CALM_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
@@ -112,7 +113,7 @@ function runtimeResolvedAppearance(
   invalidateCustomThemes();
   try {
     const raw = storage[THEME_STORAGE_KEY] ?? null;
-    const theme = raw !== null && isKnownThemePreference(raw) ? raw : "fog";
+    const theme = raw !== null && isKnownThemePreference(raw) ? raw : "calm";
     const followRaw = storage[THEME_FOLLOW_SYSTEM_STORAGE_KEY] ?? null;
     const appearanceRaw = storage[THEME_APPEARANCE_MODE_STORAGE_KEY] ?? null;
     const appearanceMode =
@@ -310,7 +311,14 @@ describe("index.html boot script", () => {
   });
 
   it("keeps every built-in boot splash in sync with the real palettes", () => {
-    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
+    for (const theme of [
+      T3_CHAT_THEME,
+      GROVE_THEME,
+      OCEAN_THEME,
+      EMBER_THEME,
+      IRIS_THEME,
+      CALM_THEME,
+    ]) {
       expect(theme.appearance).toBe("light");
       for (const mode of ["light", "dark"] as const) {
         const colors = getThemeColorsForMode(theme, mode);
@@ -331,6 +339,14 @@ describe("index.html boot script", () => {
         expect(boot.metaContent).toBe(colors!.chrome);
       }
     }
+  });
+
+  it("boots Calm when no theme was ever chosen and keeps an explicit choice", () => {
+    expect(runBootScript({ prefersDark: false }).themeId).toBe("calm");
+    expect(runBootScript({ prefersDark: true }).themeId).toBe("calm");
+    expect(
+      runBootScript({ storage: { [THEME_STORAGE_KEY]: "fog" }, prefersDark: false }).themeId,
+    ).toBe("fog");
   });
 
   it("applies the matching half of an automatic mix to the splash", () => {

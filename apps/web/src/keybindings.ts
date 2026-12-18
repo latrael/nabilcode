@@ -51,6 +51,8 @@ interface ShortcutMatchOptions {
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
   platform?: string;
+  /** Label the effective shortcut on this key when a command has several. */
+  preferredKey?: string;
 }
 
 const TERMINAL_WORD_BACKWARD = "\u001bb";
@@ -269,7 +271,11 @@ export function shortcutLabelForCommand(
       ? ({ platform: options } satisfies ResolvedShortcutLabelOptions)
       : options;
   const platform = resolvePlatform(resolvedOptions);
-  const shortcut = findEffectiveShortcutForCommand(keybindings, command, resolvedOptions);
+  const shortcuts = effectiveShortcutsForCommand(keybindings, command, resolvedOptions);
+  const shortcut =
+    (resolvedOptions?.preferredKey
+      ? shortcuts.find((candidate) => candidate.key === resolvedOptions.preferredKey)
+      : undefined) ?? shortcuts[0];
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
 }
 

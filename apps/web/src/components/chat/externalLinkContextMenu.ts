@@ -4,6 +4,7 @@ type ExternalLinkContextMenuAction =
   | "open-in-preview"
   | "open-external"
   | "copy-link"
+  | "save-to-cabinet"
   | "link-to-thread"
   | "unlink-from-thread";
 
@@ -12,6 +13,7 @@ type ExternalLinkContextMenuFailureOperation =
   | "open-link-in-preview"
   | "open-link-external"
   | "copy-link"
+  | "save-link-to-cabinet"
   | "link-pull-request-to-thread"
   | "unlink-pull-request-from-thread";
 
@@ -19,6 +21,7 @@ const FAILURE_OPERATION_BY_ACTION = {
   "open-in-preview": "open-link-in-preview",
   "open-external": "open-link-external",
   "copy-link": "copy-link",
+  "save-to-cabinet": "save-link-to-cabinet",
   "link-to-thread": "link-pull-request-to-thread",
   "unlink-from-thread": "unlink-pull-request-from-thread",
 } as const satisfies Record<ExternalLinkContextMenuAction, ExternalLinkContextMenuFailureOperation>;
@@ -32,10 +35,14 @@ const EXTERNAL_LINK_CONTEXT_MENU_ITEMS = [
 function externalLinkContextMenuItems(options: {
   readonly canOpenInPreview: boolean;
   readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
+  readonly canSaveToCabinet: boolean;
 }): readonly ContextMenuItem<ExternalLinkContextMenuAction>[] {
-  const items = options.canOpenInPreview
+  const baseItems = options.canOpenInPreview
     ? EXTERNAL_LINK_CONTEXT_MENU_ITEMS
     : EXTERNAL_LINK_CONTEXT_MENU_ITEMS.filter((item) => item.id !== "open-in-preview");
+  const items: readonly ContextMenuItem<ExternalLinkContextMenuAction>[] = options.canSaveToCabinet
+    ? [...baseItems, { id: "save-to-cabinet", label: "Save link to Cabinet" }]
+    : baseItems;
   if (options.threadLinkAction === undefined) return items;
   return [
     {
@@ -60,6 +67,7 @@ interface ShowExternalLinkContextMenuOptions {
   readonly openExternal: (href: string) => Promise<void>;
   readonly copyLink: (href: string) => Promise<unknown>;
   readonly updateThreadLink?: (href: string, linked: boolean) => Promise<void>;
+  readonly saveToCabinet?: ((href: string) => Promise<void>) | undefined;
   readonly reportFailure: (
     operation: ExternalLinkContextMenuFailureOperation,
     cause: unknown,
@@ -95,12 +103,17 @@ export async function showExternalLinkContextMenu({
   openExternal,
   copyLink,
   updateThreadLink,
+  saveToCabinet,
   reportFailure,
 }: ShowExternalLinkContextMenuOptions): Promise<void> {
   let action: ExternalLinkContextMenuAction | null;
   try {
     action = await showContextMenu(
-      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }),
+      externalLinkContextMenuItems({
+        canOpenInPreview,
+        threadLinkAction,
+        canSaveToCabinet: saveToCabinet !== undefined,
+      }),
       position,
     );
   } catch (cause) {
@@ -115,6 +128,8 @@ export async function showExternalLinkContextMenu({
       await openExternal(href);
     } else if (action === "copy-link") {
       await copyLink(href);
+    } else if (action === "save-to-cabinet") {
+      await saveToCabinet?.(href);
     } else if (action === "link-to-thread" || action === "unlink-from-thread") {
       await updateThreadLink?.(href, action === "link-to-thread");
     }

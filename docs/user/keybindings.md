@@ -188,6 +188,8 @@ field gets its own undo back. Terminals always keep their native shortcut.
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
+`chat.new` (`mod+n`) starts a new thread. `mod+k` opens the command palette and `mod+b` hides or shows the sidebar.
+
 `chat.new` may ask you to choose a project when there is more than one.
 `chat.newLocal` (`mod+alt+shift+n`) skips that chooser. Both use your
 [new-thread defaults](./thread-sidebar.md#start-a-thread). `chat.newWithoutProject`

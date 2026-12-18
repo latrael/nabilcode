@@ -1420,6 +1420,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --line: #d6ddd9;
   --accent-ink: #24577a;
   --accent-soft: #e3edf4;
+  --pane-body: #e9edeb;
   --note: #fbf3d6;
   --note-line: #e6d287;
   --note-label: #8a7420;
@@ -1445,6 +1446,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --line: #2c3331;
     --accent-ink: #7fb0d4;
     --accent-soft: #1b2b36;
+    --pane-body: #101413;
     --note: #2a2616;
     --note-line: #574c21;
     --note-label: #d9c27a;
@@ -1464,6 +1466,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --line: var(--contrast-border);
   --accent-ink: var(--primary);
   --accent-soft: color-mix(in srgb, var(--primary) 12%, var(--background));
+  --pane-body: color-mix(in srgb, var(--foreground) 6%, var(--background));
 }
 
 /* Theme files are expressed in app color roles and mapped to the existing

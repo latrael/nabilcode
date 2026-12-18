@@ -713,9 +713,11 @@ export default function CabinetSidebar({ routeReveal }: { routeReveal: SidebarRo
     if (isMobile) setOpenMobile(false);
   };
 
+  // Browsers reserve mod+n, so only the desktop app prefers it.
+  const newThreadOptions = isElectron ? { preferredKey: "n" } : undefined;
   const keybindingLabel =
-    shortcutLabelForCommand(keybindings, "chat.new") ??
-    shortcutLabelForCommand(keybindings, "chat.newLocal");
+    shortcutLabelForCommand(keybindings, "chat.new", newThreadOptions) ??
+    shortcutLabelForCommand(keybindings, "chat.newLocal", newThreadOptions);
 
   return (
     <SidebarFolderDrop>

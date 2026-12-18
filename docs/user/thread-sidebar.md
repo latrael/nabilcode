@@ -1,5 +1,15 @@
 # Working with threads
 
+The sidebar starts with **New thread** and **Search threads**. Below them,
+**Chats** lists threads that have no project and **Projects** lists your
+projects with their threads. Each list shows five threads; choose **Show more**
+to see the rest and **Show less** to fold it back. **Artifacts**, under
+**Library**, lists the files your chats made. See [Artifacts](./artifacts.md).
+
+The footer shows the [Cabinet](./cabinet.md) connection and, when a provider is
+close to its usage limit, how much of that window is used. Click either to open
+its settings. Press `mod+b` to hide or show the sidebar.
+
 Use a new thread for a separate task. Choose **New worktree** when its code changes
 need a separate branch and working directory.
 
