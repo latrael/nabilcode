@@ -105,6 +105,7 @@ import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { APP_BASE_NAME } from "~/branding";
 import { usePowerFeatures } from "../powerFeatures";
+import { ArtifactPaneActions } from "./artifacts/ArtifactPaneActions";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -949,11 +950,11 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "cursor-pointer group/tab flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab flex h-7 max-w-44 shrink-0 items-center gap-1 rounded-lg pr-2.5 pl-2 text-13",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          ? "bg-paper font-semibold text-ink ring-1 ring-line ring-inset"
+          : "text-ink-muted hover:bg-paper/60 hover:text-ink",
         isDragging && "relative z-10",
       )}
     >
@@ -1438,6 +1439,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
               <TooltipPopup>Scroll tabs right</TooltipPopup>
             </Tooltip>
           </div>
+        ) : null}
+        {focusedSurface?.kind === "file" &&
+        focusedSurface.attachment === undefined &&
+        props.environmentId !== null &&
+        props.open !== false ? (
+          <ArtifactPaneActions
+            environmentId={props.environmentId}
+            path={focusedSurface.relativePath}
+            onCopyPath={() => props.onCopyFilePath(focusedSurface.relativePath)}
+          />
         ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (

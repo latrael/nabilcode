@@ -40,6 +40,10 @@ import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../times
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { vcsEnvironment } from "../../state/vcs";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { ArtifactCards } from "../artifacts/ArtifactCard";
+import { artifactsFromFileChanges, type RunFileChanges } from "../artifacts/artifacts.logic";
+import { useArtifactContext, useRunFileChanges } from "../artifacts/runArtifacts";
 
 const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
 
@@ -117,6 +121,10 @@ export function AssistantTimelineRow({
           />
         </AssistantCitationSource>
       </div>
+      <RunArtifactsSection
+        runId={row.message.runId ?? row.projectedItem?.item.runId ?? null}
+        itemId={row.projectedItem?.item.id}
+      />
       {ctx.onOpenTurnDiff ? (
         <AssistantChangedFilesSection
           turnSummary={row.assistantTurnDiffSummary}
@@ -140,6 +148,44 @@ export function AssistantTimelineRow({
         />
       ) : null}
     </div>
+  );
+}
+
+/** Artifact cards under the reply that ends a run, once the run is over. */
+function RunArtifactsSection({
+  runId,
+  itemId,
+}: {
+  runId: RunId | null;
+  itemId: TurnItemId | undefined;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const run = useRunFileChanges(ctx.threadRef, runId);
+  if (
+    runId === null ||
+    run === undefined ||
+    run.files.length === 0 ||
+    itemId === undefined ||
+    run.finalAssistantItemId !== itemId
+  ) {
+    return null;
+  }
+  return <RunArtifactCards runId={runId} run={run} />;
+}
+
+function RunArtifactCards({ runId, run }: { runId: RunId; run: RunFileChanges }) {
+  const ctx = use(TimelineRowCtx);
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const context = useArtifactContext(ctx.threadRef, ctx.workspaceRoot ?? null);
+  const threadRef = ctx.threadRef;
+  if (threadRef === null || (isWorking && latestRunId === runId)) return null;
+  const artifacts = artifactsFromFileChanges(run.files, runId, context);
+  if (artifacts.length === 0) return null;
+  return (
+    <ArtifactCards
+      artifacts={artifacts}
+      onOpen={(artifact) => useRightPanelStore.getState().openFile(threadRef, artifact.path)}
+    />
   );
 }
 

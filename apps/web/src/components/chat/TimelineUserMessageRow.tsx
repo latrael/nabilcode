@@ -443,6 +443,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const ctx = use(TimelineRowCtx);
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  // A note is the user's own: a full-width tinted card, never a bubble addressed to a model.
+  const isNote = row.message.inputIntent === "note";
   // A linked environment's agent sent it from a thread there.
   const senderRef =
     row.message.linkedSender ??
@@ -853,8 +855,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
+      className={cn("group @container flex flex-col gap-1", isNote ? "items-stretch" : "items-end")}
       data-user-message-attribution={folded ? "agent" : undefined}
+      data-user-message-note={isNote || undefined}
     >
       {userMessage.attribution === "t3code" ? (
         <p
@@ -887,25 +890,36 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[82%] rounded-2xl rounded-br-sm text-message-foreground",
-          (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
-          BUBBLE_CHIP_CLASS_NAME,
-          userMessage.attribution === "guest"
-            ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "border border-line bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.5",
-          folded && expanded && "w-full",
+          isNote
+            ? "relative min-w-0 rounded-xl border border-note-line bg-note px-3.5 py-2.5 text-foreground"
+            : cn(
+                "relative min-w-0 max-w-[82%] rounded-2xl rounded-br-sm text-message-foreground",
+                (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
+                BUBBLE_CHIP_CLASS_NAME,
+                userMessage.attribution === "guest"
+                  ? guestBubbleClassName(false)
+                  : !mediaOnly && !fileCardsOnly && !audioOnly && "border border-line bg-message",
+                !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.5",
+                folded && expanded && "w-full",
+              ),
         )}
         data-user-message-bubble=""
       >
+        {isNote ? (
+          <p aria-hidden className="mb-0.5 font-semibold text-note-label text-xs">
+            Note
+          </p>
+        ) : null}
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
-              : userMessage.guestName === undefined
-                ? "You"
-                : `${userMessage.guestName} (guest)`}
+              : isNote
+                ? "Your note"
+                : userMessage.guestName === undefined
+                  ? "You"
+                  : `${userMessage.guestName} (guest)`}
           </MessageAuthorHeading>
         )}
         {folded ? (

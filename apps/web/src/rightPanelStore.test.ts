@@ -245,6 +245,7 @@ describe("rightPanelStore", () => {
       expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
         ...chosen,
         isOpen: false,
+        closedByHand: true,
       });
     },
   );
@@ -1084,7 +1085,35 @@ describe("rightPanelStore", () => {
       isOpen: false,
       activeSurfaceId: null,
       surfaces: [],
+      closedByHand: true,
     });
+  });
+
+  it("stops opening artifacts on its own once closed by hand, until opened by hand", () => {
+    const store = useRightPanelStore.getState();
+    const revision = store.getUserActionRevision(refA);
+    store.autoOpenFile(refA, "/Users/me/Code/artifacts/chat/Resume.pdf");
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "file:/Users/me/Code/artifacts/chat/Resume.pdf",
+    );
+    expect(store.getUserActionRevision(refA)).toBe(revision);
+
+    store.close(refA);
+    store.autoOpenFile(refA, "/Users/me/Code/artifacts/chat/Resume.html");
+    const closed = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(closed.isOpen).toBe(false);
+    expect(closed.surfaces.map((surface) => surface.id)).toEqual([
+      "file:/Users/me/Code/artifacts/chat/Resume.pdf",
+    ]);
+
+    store.toggleVisibility(refA);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).closedByHand,
+    ).toBeUndefined();
+    store.autoOpenFile(refA, "/Users/me/Code/artifacts/chat/Resume.html");
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "file:/Users/me/Code/artifacts/chat/Resume.html",
+    );
   });
 
   it("closing the active surface activates a neighboring surface", () => {

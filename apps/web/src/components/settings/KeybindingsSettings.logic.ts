@@ -379,6 +379,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (command === "composer.sendBackground") return "Composer: Start in Background";
   if (command === "composer.sendAndNewThread") return "Composer: Send and Start New Thread";
   if (command === "composer.dictation") return "Composer: Start or Finish Dictation";
+  if (command === "composer.toggleNote") return "Composer: Switch Between Ask and Note";
   if (command === "thread.steerQueuedMessage") return "Queue: Send First Queued Message";
   if (command === "thread.editQueuedMessage") return "Queue: Edit Last Queued Message";
   if (command === "thread.copyReference") return "Pull Request: Copy Link or Thread";

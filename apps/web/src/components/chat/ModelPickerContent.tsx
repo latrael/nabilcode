@@ -135,14 +135,22 @@ function shouldOfferModelPickerSetup(
   );
 }
 
+/** "all" lists every enabled provider's models, grouped by provider, the current model first. */
+export type ModelPickerTab = ProviderInstanceId | "all" | "favorites";
+
+function isProviderTab(tab: ModelPickerTab): tab is ProviderInstanceId {
+  return tab !== "all" && tab !== "favorites";
+}
+
 function adjacentModelPickerProvider(input: {
   entries: ReadonlyArray<ProviderInstanceEntry>;
-  selectedInstanceId: ProviderInstanceId | "favorites";
+  selectedInstanceId: ModelPickerTab;
   direction: 1 | -1;
   disabledInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   selectableUnavailableInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
 }) {
-  const providers: Array<ProviderInstanceId | "favorites"> = [
+  const providers: Array<ModelPickerTab> = [
+    "all",
     "favorites",
     ...input.entries
       .filter(
@@ -410,40 +418,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
-    () => {
-      if (
-        props.lockedProvider !== null ||
-        activeInstanceHasSelectableUnavailableModel ||
-        activeInstanceNeedsSetup
-      ) {
-        return props.activeInstanceId;
-      }
-      const hasPickableFavorite = favorites.some((favorite) => {
-        const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
-        return (
-          entry !== undefined &&
-          (modelOptionsByInstance.get(favorite.provider) ?? []).some(
-            (option) =>
-              option.slug === favorite.model &&
-              shouldIncludeModelPickerOption({
-                entry,
-                option,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: activeModelSlug,
-              }),
-          )
-        );
-      });
-      return hasPickableFavorite ? "favorites" : props.activeInstanceId;
-    },
+  const [selectedInstanceId, setSelectedInstanceId] = useState<ModelPickerTab>(() =>
+    props.lockedProvider !== null ||
+    activeInstanceHasSelectableUnavailableModel ||
+    activeInstanceNeedsSetup
+      ? props.activeInstanceId
+      : "all",
   );
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
-    instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
+    instanceId: isProviderTab(selectedInstanceId) ? selectedInstanceId : undefined,
   });
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const activeModelProviderKey = providerModelKey(props.activeInstanceId, activeModelSlug);
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -462,7 +450,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     searchInputRef.current?.focus({ preventScroll: true });
   };
 
-  const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
+  const handleSelectInstance = (instanceId: ModelPickerTab) => {
     setSelectedInstanceId(instanceId);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (window.matchMedia("(pointer: coarse)").matches) return;
@@ -590,8 +578,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const isSearching = searchQuery.trim().length > 0;
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
   const tallestTabUnits = (() => {
-    const unitsByTab = new Map<ProviderInstanceId | "favorites", number>();
-    const addRow = (tab: ProviderInstanceId | "favorites") => {
+    const unitsByTab = new Map<ModelPickerTab, number>();
+    const addRow = (tab: ModelPickerTab) => {
       const previous = unitsByTab.get(tab);
       unitsByTab.set(
         tab,
@@ -603,6 +591,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       if (!matchesLockedProvider(model)) continue;
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
       if (isFavorite) addRow("favorites");
+      if (!model.isLegacy || isFavorite) addRow("all");
       if (model.isLegacy && !isFavorite) {
         tabsWithLegacyRow.add(model.instanceId);
       } else {
@@ -642,6 +631,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
+  // The thread's current model is the last one used, so its provider leads the full list.
+  const allTabInstanceOrder = [
+    props.activeInstanceId,
+    ...instanceOrder.filter((instanceId) => instanceId !== props.activeInstanceId),
+  ];
+  const inTab = (model: ModelPickerItem): boolean => {
+    const key = providerModelKey(model.instanceId, model.slug);
+    if (selectedInstanceId === "favorites") return favoritesSet.has(key);
+    if (selectedInstanceId === "all") {
+      return !model.isLegacy || favoritesSet.has(key) || key === activeModelProviderKey;
+    }
+    return model.instanceId === selectedInstanceId;
+  };
 
   const filteredModels = (() => {
     let result = flatModels;
@@ -659,17 +661,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
-        result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
-      }
-    } else if (selectedInstanceId === "favorites") {
-      result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-    } else {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
+    result = result.filter((m) => matchesLockedProvider(m) && inTab(m));
+    if (selectedInstanceId === "all") {
+      const sorted = sortProviderModelItems(result, { instanceOrder: allTabInstanceOrder });
+      const active = sorted.filter(
+        (m) => providerModelKey(m.instanceId, m.slug) === activeModelProviderKey,
+      );
+      return [...active, ...sorted.filter((m) => !active.includes(m))];
     }
 
     return sortProviderModelItems(result, {
@@ -680,7 +678,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
 
   const legacySection = (() => {
-    if (isSearching || selectedInstanceId === "favorites") {
+    if (isSearching || !isProviderTab(selectedInstanceId)) {
       return null;
     }
     const currentModels: ModelPickerItem[] = [];
@@ -711,8 +709,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ];
   })();
 
-  const selectedEntry =
-    selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const selectedEntry = isProviderTab(selectedInstanceId)
+    ? entryByInstanceId.get(selectedInstanceId)
+    : undefined;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -808,7 +807,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       setSearchQuery("");
       handleSelectInstance(next);
       announce(
-        next === "favorites" ? "Favorites" : (entryByInstanceId.get(next)?.displayName ?? next),
+        next === "all"
+          ? "All models"
+          : next === "favorites"
+            ? "Favorites"
+            : (entryByInstanceId.get(next)?.displayName ?? next),
         "model-picker",
       );
       return;

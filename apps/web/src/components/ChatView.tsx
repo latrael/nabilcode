@@ -382,6 +382,7 @@ import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
+import { useArtifactAutoOpen } from "./artifacts/useArtifactAutoOpen";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
@@ -2064,6 +2065,14 @@ export default function ChatView(props: ChatViewProps) {
     pullRequestsSurfaceAvailable,
     visiblePullRequestCount,
     onDiffPanelOpen,
+  });
+  useArtifactAutoOpen({
+    threadRef: isServerThread && !embedded ? activeThreadRef : null,
+    enabled: !shouldUsePlanSidebarSheet,
+    cwd: activeWorkspaceRoot ?? null,
+    runningRunId: activeRunningTurnId,
+    latestRun: activeLatestRun,
+    latestRunSettled,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {

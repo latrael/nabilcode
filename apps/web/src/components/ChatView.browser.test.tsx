@@ -757,27 +757,25 @@ it("routes @gemini and @claude mentions in a #channel, shows @provider author he
   await expect.element(userMessage).toBeInTheDocument();
   expect(userMessage.element().closest("[data-user-message-bubble]")).not.toBeNull();
   await expect
-    .element(page.getByRole("button", { name: "Slash command", exact: true }))
+    .element(page.getByRole("button", { name: "More composer controls", exact: true }))
     .toBeVisible();
   const cleanOutButton = page.getByRole("button", { name: "Clean out thread", exact: true });
   await expect.element(cleanOutButton).toBeVisible();
 
-  // A channel that has talked to an agent keeps talking to it until Note is on.
-  await vi.waitFor(() => {
-    const status = document.querySelector('[data-composer-routing-target="true"]');
-    expect(status?.textContent).toContain("Replying to");
-  });
-  await page.getByRole("button", { name: "Post a note instead", exact: true }).click();
+  // Ask goes to the picked model; Note posts for the user and starts no turn.
+  await expect
+    .element(page.getByRole("button", { name: "Ask", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(document.querySelector("[data-chat-provider-model-picker]")).not.toBeNull();
+  await page.getByRole("button", { name: "Note", exact: true }).click();
 
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("remember to review the diff");
-  await vi.waitFor(() => {
-    const status = document.querySelector('[data-composer-routing-target="false"]');
-    expect(status?.textContent).toContain("Note to self");
-    expect(document.querySelector('[data-composer-routing-target="true"]')).toBeNull();
-    expect(document.querySelector("[data-chat-provider-model-picker]")).toBeNull();
-  });
+  await expect
+    .element(page.getByRole("button", { name: "Add note", exact: true }))
+    .toBeInTheDocument();
+  expect(document.querySelector("[data-note-mode]")).not.toBeNull();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
@@ -790,6 +788,7 @@ it("routes @gemini and @claude mentions in a #channel, shows @provider author he
   );
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
   await userEvent.click(editor);
   await userEvent.keyboard("@gemini summarize the previous reply");
   await vi.waitFor(() => {

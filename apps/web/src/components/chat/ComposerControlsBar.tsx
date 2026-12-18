@@ -2,9 +2,9 @@ import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
-import { CircleAlertIcon, StickyNoteIcon } from "lucide-react";
-import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { CircleAlertIcon } from "lucide-react";
 import { ComposerControl } from "./ComposerControl";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -25,23 +25,72 @@ import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  ComposerEffortColumn,
-  ComposerMentionEffort,
-  ComposerPickerFooter,
-  describeComposerEffort,
-} from "./ComposerModelEffort";
+import { ComposerEffortPicker } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
-/**
- * The composer footer controls: the model picker (which also holds effort, speed and
- * permissions), mode controls and the overflow menu for blocks that do not fit. Rendered in the
- * expanded footer or the resting controls host.
- */
-// Model and effort share one trigger; it stays filled while its popup is open.
+// The model trigger stays filled while its popup is open.
 const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
 
+const SEGMENT =
+  "h-7 cursor-pointer rounded-md px-2.5 font-semibold text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs sm:h-6";
+
+/** Ask sends to the picked model; Note posts for the user and starts no turn. */
+function AskNoteToggle(props: {
+  noteMode: boolean;
+  noteDisabledReason: string | null;
+  onToggle: () => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Message type"
+      data-composer-note-toggle="true"
+      className={cn(
+        "inline-flex shrink-0 rounded-lg p-0.5",
+        props.noteMode ? "bg-note-label/15" : "bg-muted",
+      )}
+    >
+      <button
+        type="button"
+        aria-pressed={!props.noteMode}
+        className={SEGMENT}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => {
+          if (props.noteMode) props.onToggle();
+        }}
+      >
+        Ask
+      </button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-pressed={props.noteMode}
+              disabled={props.noteDisabledReason !== null}
+              className={SEGMENT}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (!props.noteMode) props.onToggle();
+              }}
+            />
+          }
+        >
+          Note
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          {props.noteDisabledReason ?? "A note for yourself. No model replies."}
+        </TooltipPopup>
+      </Tooltip>
+    </div>
+  );
+}
+
+/**
+ * The composer's controls row: Ask/Note, the model, its effort, and the permissions chip while
+ * the mode differs from the default. Rendered in the expanded footer or the resting controls host.
+ */
 export function ComposerControlsBar(props: {
   environmentId: EnvironmentId;
   workspaceCwd: string | null;
@@ -89,7 +138,7 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
-  channelName: string;
+  /** An @mention or the Team Lead: the message goes there instead of the picked model. */
   routingTarget?: {
     readonly instanceId: ProviderInstanceId;
     readonly model: string;
@@ -100,14 +149,9 @@ export function ComposerControlsBar(props: {
     /** The target model's own draft or remembered options, never the selected model's. */
     readonly options: ReadonlyArray<ProviderOptionSelection> | undefined;
   } | null;
-  /** Only a multi-model draft picks models here; everything else addresses one by @mention. */
-  modelPickerVisible: boolean;
-  /** A new-worktree draft has text but no @mention, so there is nothing to run in it yet. */
-  worktreeNeedsMention: boolean;
-  /** The channel posts notes instead of talking to its last agent. */
   noteMode: boolean;
-  /** Only a channel that has talked to an agent has something to switch away from. */
-  noteToggleVisible: boolean;
+  /** Set while Note cannot be chosen, such as during a group send. */
+  noteDisabledReason: string | null;
   onToggleNoteMode: () => void;
 }) {
   const {
@@ -154,46 +198,48 @@ export function ComposerControlsBar(props: {
     modelPickerIconClassName,
     getModelDisabledReason,
     routingTarget,
-    channelName,
-    modelPickerVisible,
-    worktreeNeedsMention,
     noteMode,
-    noteToggleVisible,
-    onToggleNoteMode,
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
     showModeBlock,
     hiddenBlockCount: restingHiddenBlockCount,
-    hiddenBlockIds: hiddenRestingBlockIds,
-    overflowShowsPermissions,
-    pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
-    // Default permissions live in the picker's footer, so without the picker the chip shows,
-    // unless the strip under the composer already does.
-    matchesDefault: props.permissionsShownInStrip || (accessMatchesDefault && modelPickerVisible),
+    matchesDefault: props.permissionsShownInStrip || accessMatchesDefault,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
-  const traitsInput = resolveComposerTraitsInput({
-    provider: selectedProvider,
-    instanceId: selectedInstanceId,
-    ...(routeKind === "server"
-      ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
-      : {}),
-    ...(routeKind === "draft" && draftId ? { draftId } : {}),
-    model: selectedModel,
-    models: selectedProviderModels,
-    modelOptions: composerModelOptions?.[selectedInstanceId],
-    reportedModelSelection,
-    promptUltrathink,
-    onPromptEdit,
-  });
-  const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize);
+  // No threadRef pick callback for a mention: its effort never changes the thread's own model.
+  const traitsInput = routingTarget
+    ? resolveComposerTraitsInput({
+        provider: routingTarget.driverKind,
+        instanceId: routingTarget.instanceId,
+        ...(routeKind === "server" ? { threadRef: routeThreadRef } : {}),
+        ...(routeKind === "draft" && draftId ? { draftId } : {}),
+        model: routingTarget.model,
+        models: routingTarget.models,
+        modelOptions: routingTarget.options,
+        promptUltrathink,
+        onPromptEdit,
+      })
+    : resolveComposerTraitsInput({
+        provider: selectedProvider,
+        instanceId: selectedInstanceId,
+        ...(routeKind === "server"
+          ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
+          : {}),
+        ...(routeKind === "draft" && draftId ? { draftId } : {}),
+        model: selectedModel,
+        models: selectedProviderModels,
+        modelOptions: composerModelOptions?.[selectedInstanceId],
+        reportedModelSelection,
+        promptUltrathink,
+        onPromptEdit,
+      });
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -212,6 +258,33 @@ export function ComposerControlsBar(props: {
         },
       ]
     : [];
+  const pickedModelLabel = (() => {
+    const option = modelOptionsByInstance
+      .get(selectedInstanceId)
+      ?.find((candidate) => candidate.slug === selectedModel);
+    return option ? getDisplayModelName(option) : selectedModel;
+  })();
+  const targetModelLabel = routingTarget
+    ? (() => {
+        const option = modelOptionsByInstance
+          .get(routingTarget.instanceId)
+          ?.find((candidate) => candidate.slug === routingTarget.model);
+        return option ? getDisplayModelName(option) : routingTarget.model;
+      })()
+    : null;
+  // Only a target other than the picked model needs naming in the row.
+  const routingTargetLabel =
+    routingTarget && targetModelLabel
+      ? routingTarget.matchedTargetLabel?.trim() ||
+        (() => {
+          const handle = routingTarget.matchedHandle?.trim() || null;
+          return handle === null
+            ? targetModelLabel
+            : handle.includes("·") || handle.toLowerCase().includes(targetModelLabel.toLowerCase())
+              ? handle
+              : `${handle} · ${targetModelLabel}`;
+        })()
+      : null;
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -219,8 +292,7 @@ export function ComposerControlsBar(props: {
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
-      // The trigger grows away from this edge when its model or effort label changes.
-      popupAlign={composerControlsCollapsed ? "start" : "end"}
+      popupAlign="start"
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
@@ -244,25 +316,14 @@ export function ComposerControlsBar(props: {
       modelOptionsByInstance={modelOptionsByInstance}
       size={controlSize}
       triggerClassName={cn(
-        "group/model-trigger font-mono text-xs",
+        "group/model-trigger text-xs",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
-      triggerSuffix={effort.suffix}
-      triggerDetail={effort.detail}
-      // An @mention's own effort control answers composer.effort.
-      triggerShortcuts={[
-        ...(routingTarget ? [] : ["composer.effort"]),
-        ...(pickerOwnsModeShortcut ? ["composer.mode"] : []),
-      ].join(" ")}
-      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
       footer={
-        <ComposerPickerFooter
-          traits={traitsInput}
-          runtimeMode={compatibleRuntimeMode}
-          runtimeModeOptions={compatibleRuntimeModeOptions}
-          onRuntimeModeChange={handleRuntimeModeChange}
-        />
+        <p className="border-t border-border/70 px-3 py-2 text-muted-foreground text-xs">
+          Switching keeps this thread's context.
+        </p>
       }
       terminalOpen={terminalOpen}
       open={modelPickerOpen}
@@ -279,88 +340,6 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
-  // Without an @mention nothing is addressed, so the bar names the channel instead of a model.
-  const routingStatus = (() => {
-    if (!routingTarget) {
-      if (worktreeNeedsMention) {
-        return (
-          <span className="truncate text-2xs text-muted-foreground">
-            @ a model to start work in a new worktree
-          </span>
-        );
-      }
-      return noteMode ? (
-        <span className="truncate text-2xs text-muted-foreground">
-          Note to self in <strong className="font-semibold">#{channelName}</strong>
-          {" · "}@ a model to run an agent
-        </span>
-      ) : (
-        <span className="truncate text-2xs text-muted-foreground">
-          Posting to <strong className="font-semibold">#{channelName}</strong>
-          {" · "}@ a model to run an agent
-        </span>
-      );
-    }
-    const targetModelOption = modelOptionsByInstance
-      .get(routingTarget.instanceId)
-      ?.find((option) => option.slug === routingTarget.model);
-    const modelLabel = targetModelOption
-      ? getDisplayModelName(targetModelOption)
-      : routingTarget.model;
-    const handle = routingTarget.matchedHandle?.trim() || null;
-    const targetLabel =
-      routingTarget.matchedTargetLabel?.trim() ||
-      (handle === null
-        ? modelLabel
-        : handle.includes("·") || handle.toLowerCase().includes(modelLabel.toLowerCase())
-          ? handle
-          : `${handle} · ${modelLabel}`);
-    return (
-      <span className="truncate text-2xs text-muted-foreground">
-        Replying to <strong className="font-semibold">{targetLabel}</strong>
-      </span>
-    );
-  })();
-  // No threadRef pick callback: a mention's effort never changes the thread's own model.
-  const mentionTraitsInput = routingTarget
-    ? resolveComposerTraitsInput({
-        provider: routingTarget.driverKind,
-        instanceId: routingTarget.instanceId,
-        ...(routeKind === "server" ? { threadRef: routeThreadRef } : {}),
-        ...(routeKind === "draft" && draftId ? { draftId } : {}),
-        model: routingTarget.model,
-        models: routingTarget.models,
-        modelOptions: routingTarget.options,
-        promptUltrathink,
-        onPromptEdit,
-      })
-    : null;
-  const mentionModelOption = routingTarget
-    ? modelOptionsByInstance
-        .get(routingTarget.instanceId)
-        ?.find((option) => option.slug === routingTarget.model)
-    : undefined;
-  const routingTargetBadge = (
-    <div
-      data-composer-routing-target={routingTarget ? "true" : "false"}
-      className="ms-1 flex min-w-0 max-w-72 shrink items-center"
-    >
-      {routingStatus}
-    </div>
-  );
-  const noteToggle = noteToggleVisible ? (
-    <ComposerControl
-      type="button"
-      size={controlSize}
-      aria-pressed={noteMode}
-      aria-label={noteMode ? "Stop posting notes" : "Post a note instead"}
-      data-composer-note-toggle="true"
-      onClick={onToggleNoteMode}
-    >
-      <StickyNoteIcon data-composer-control-icon />
-      <span data-composer-control-label>Note</span>
-    </ComposerControl>
-  ) : null;
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
@@ -378,73 +357,64 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {modelPickerVisible ? composerModelPicker : null}
-      {noteToggle}
-      {routingTargetBadge}
-      {routingTarget ? (
-        <ComposerMentionEffort
+      <AskNoteToggle
+        noteMode={noteMode}
+        noteDisabledReason={props.noteDisabledReason}
+        onToggle={props.onToggleNoteMode}
+      />
+      {/* No model replies to a note, so the pickers step back while it is on. */}
+      <div
+        data-composer-model-controls="true"
+        className={cn(
+          "flex min-w-0 shrink items-center gap-0.5 transition-opacity",
+          noteMode && "opacity-50",
+        )}
+      >
+        {composerModelPicker}
+        {routingTargetLabel ? (
+          <span
+            data-composer-routing-target="true"
+            className="min-w-0 max-w-48 truncate text-2xs text-muted-foreground"
+          >
+            → <strong className="font-semibold">{routingTargetLabel}</strong>
+          </span>
+        ) : null}
+        <ComposerEffortPicker
           // Another model gets its own popup state.
-          key={`${routingTarget.instanceId}:${routingTarget.model}`}
-          traits={mentionTraitsInput}
+          key={
+            routingTarget
+              ? `${routingTarget.instanceId}:${routingTarget.model}`
+              : `${selectedInstanceId}:${selectedModel}`
+          }
+          traits={traitsInput}
           effortDisplay={props.effortDisplay}
           size={controlSize}
-          modelLabel={
-            mentionModelOption ? getDisplayModelName(mentionModelOption) : routingTarget.model
-          }
-          footer={
-            <ComposerPickerFooter
-              traits={mentionTraitsInput}
-              runtimeMode={compatibleRuntimeMode}
-              runtimeModeOptions={compatibleRuntimeModeOptions}
-              onRuntimeModeChange={handleRuntimeModeChange}
-            />
-          }
+          modelLabel={targetModelLabel ?? pickedModelLabel}
+          disabled={providerCatalogPending || isSendBusy}
         />
-      ) : null}
-
-      <>
-        {restingBlockDefs.map((def, index) => {
-          const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
-          return (
-            <div
-              key={def.id}
-              data-resting-block={def.id}
-              data-composer-block-icon-only={
-                index >= restingBlockDefs.length - iconOnlyBlockCount ? "true" : "false"
-              }
-              aria-hidden={hidden || undefined}
-              inert={hidden || undefined}
-              className={cn(
-                "flex w-max min-w-max shrink-0 items-center gap-1",
-                hidden && "pointer-events-none invisible absolute",
-                index >= restingBlockDefs.length - iconOnlyBlockCount &&
-                  "[&_[data-composer-control-label]]:pointer-events-none [&_[data-composer-control-label]]:invisible [&_[data-composer-control-label]]:absolute [&_[data-composer-control-label]]:w-max [&_[data-composer-control-label]]:max-w-none [&_[data-composer-control-compact-icon]]:[visibility:inherit] [&_[data-composer-control-compact-icon]]:relative",
-              )}
-            >
-              {def.content}
-            </div>
-          );
-        })}
-        <div
-          data-resting-controls-overflow
-          aria-hidden={hiddenRestingBlockIds.length === 0 || undefined}
-          inert={hiddenRestingBlockIds.length === 0 || undefined}
-          className={cn(
-            "min-w-0 shrink-0",
-            hiddenRestingBlockIds.length === 0 && "pointer-events-none invisible absolute",
-          )}
-        >
-          <CompactComposerControlsMenu
-            runtimeMode={compatibleRuntimeMode}
-            runtimeModeOptions={compatibleRuntimeModeOptions}
-            size={controlSize}
-            hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
-            // Permissions join the overflow only when their normal home is in it.
-            showPermissions={overflowShowsPermissions}
-            onRuntimeModeChange={handleRuntimeModeChange}
-          />
-        </div>
-      </>
+      </div>
+      {restingBlockDefs.map((def, index) => {
+        const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
+        return (
+          <div
+            key={def.id}
+            data-resting-block={def.id}
+            data-composer-block-icon-only={
+              index >= restingBlockDefs.length - iconOnlyBlockCount ? "true" : "false"
+            }
+            aria-hidden={hidden || undefined}
+            inert={hidden || undefined}
+            className={cn(
+              "flex w-max min-w-max shrink-0 items-center gap-1",
+              hidden && "pointer-events-none invisible absolute",
+              index >= restingBlockDefs.length - iconOnlyBlockCount &&
+                "[&_[data-composer-control-label]]:pointer-events-none [&_[data-composer-control-label]]:invisible [&_[data-composer-control-label]]:absolute [&_[data-composer-control-label]]:w-max [&_[data-composer-control-label]]:max-w-none [&_[data-composer-control-compact-icon]]:[visibility:inherit] [&_[data-composer-control-compact-icon]]:relative",
+            )}
+          >
+            {def.content}
+          </div>
+        );
+      })}
     </>
   );
 }

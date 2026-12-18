@@ -4,10 +4,10 @@ import {
   isReasoningControl,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -22,12 +22,7 @@ import {
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
-import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
-import {
-  composerFloatingLayerProps,
-  focusCheckedPermission,
-  takeOpenTarget,
-} from "./composerEventScope";
+import { composerFloatingLayerProps, takeOpenTarget } from "./composerEventScope";
 import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { DockedPickerContext } from "./ProviderModelPicker";
@@ -512,15 +507,16 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
 }
 
 /**
- * The effort control for an @-mentioned model: a trigger showing its level and a popup with that
- * model's levels, without the model list. composer.effort opens it while a mention is active.
+ * The Effort control beside the model picker: a trigger showing the level and a popup with the
+ * addressed model's levels and options, without the model list. composer.effort opens it.
  */
-export function ComposerMentionEffort(props: {
+export function ComposerEffortPicker(props: {
   traits: TraitsSelectionInput | null;
   effortDisplay: EffortDisplay;
   size: ComposerControlSize;
   modelLabel: string;
-  footer: ReactNode;
+  disabled?: boolean;
+  className?: string;
 }) {
   const popupRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -547,13 +543,18 @@ export function ComposerMentionEffort(props: {
             aria-label={[`Effort for ${props.modelLabel}`, effort.detail]
               .filter(Boolean)
               .join(", ")}
-            data-composer-mention-effort="true"
+            disabled={props.disabled}
+            data-composer-effort-picker="true"
             data-composer-shortcut="composer.effort"
-            className="group/model-trigger font-mono text-xs"
+            className={cn(
+              "group/model-trigger text-xs data-popup-open:bg-accent data-popup-open:text-foreground",
+              props.className,
+            )}
           />
         }
       >
         {effort.suffix}
+        <ChevronDownIcon aria-hidden="true" className="size-3 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverPopup
         {...composerFloatingLayerProps}
@@ -570,7 +571,7 @@ export function ComposerMentionEffort(props: {
             <div data-model-picker-effort className="flex min-h-0 flex-col bg-muted/40">
               <ComposerEffortColumn traits={props.traits} />
             </div>
-            {props.footer}
+            <ComposerSpeedFooter traits={props.traits} />
           </div>
         </DockedPickerContext>
       </PopoverPopup>
@@ -670,64 +671,19 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
   );
 }
 
-/** Permissions change rarely, so the footer names the mode and nests the choice in a menu. */
-function PermissionsMenu(props: {
-  runtimeMode: RuntimeMode;
-  options: ReadonlyArray<RuntimeModeOption>;
-  onChange: (mode: RuntimeMode) => void;
-}) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const current = props.options.find((option) => option.mode === props.runtimeMode);
-  if (!current) return null;
-  const CurrentIcon = current.icon;
-  return (
-    <Menu
-      onOpenChangeComplete={(open) => {
-        if (open) focusCheckedPermission(triggerRef.current);
-      }}
-    >
-      <MenuTrigger
-        render={
-          <button
-            ref={triggerRef}
-            type="button"
-            data-composer-permissions-trigger
-            aria-label={`Permissions: ${current.label}`}
-            className="ms-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground"
-          />
-        }
-      >
-        <CurrentIcon aria-hidden="true" className="size-3.5" />
-        {current.label}
-        <ChevronUpIcon aria-hidden="true" className="size-3" />
-      </MenuTrigger>
-      <MenuPopup side="top" align="end" {...composerFloatingLayerProps}>
-        <ComposerPermissionsSection
-          runtimeMode={props.runtimeMode}
-          runtimeModeOptions={props.options}
-          onRuntimeModeChange={props.onChange}
-        />
-      </MenuPopup>
-    </Menu>
+/** Speed and Ultracode stay one click away under the levels; nothing shows without them. */
+function ComposerSpeedFooter(props: { traits: TraitsSelectionInput | null }) {
+  if (!props.traits) return null;
+  const visibility = getTraitsSectionVisibility(props.traits);
+  const { speedSelect, fastToggle, ultracodeToggle } = splitSpeed(
+    visibility.selectDescriptors,
+    visibility.booleanDescriptors,
   );
-}
-
-/** The model picker's footer: speed stays one click away, permissions sit one menu deeper. */
-export function ComposerPickerFooter(props: {
-  traits: TraitsSelectionInput | null;
-  runtimeMode: RuntimeMode;
-  runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
-}) {
+  if (!speedSelect && !fastToggle && !ultracodeToggle) return null;
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
-      {props.traits ? <SpeedControl traits={props.traits} /> : null}
-      {props.traits ? <UltracodeControl traits={props.traits} /> : null}
-      <PermissionsMenu
-        runtimeMode={props.runtimeMode}
-        options={props.runtimeModeOptions}
-        onChange={props.onRuntimeModeChange}
-      />
+      <SpeedControl traits={props.traits} />
+      <UltracodeControl traits={props.traits} />
     </div>
   );
 }

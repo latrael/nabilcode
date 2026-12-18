@@ -1,19 +1,16 @@
-import { useLocation, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { LayoutGridIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
-const ARTIFACTS_PATH = "/artifacts";
-
-/** The Library group's one row. Renders nothing until the app has an `/artifacts` route. */
+/** The Library group's one row. */
 export function SidebarArtifactsRow(props: { readonly onNavigate: () => void }) {
   const gt = useGT();
-  const router = useRouter();
+  const navigate = useNavigate();
   const active = useLocation({
-    select: (location) => location.pathname.startsWith(ARTIFACTS_PATH),
+    select: (location) => location.pathname.startsWith("/artifacts"),
   });
-  if (!(ARTIFACTS_PATH in router.routesByPath)) return null;
   return (
     <div data-testid="cabinet-library">
       <div className="mx-1.5 flex h-7 items-center px-2 pt-2 text-xs font-semibold text-sidebar-muted-foreground">
@@ -31,7 +28,7 @@ export function SidebarArtifactsRow(props: { readonly onNavigate: () => void }) 
         )}
         onClick={() => {
           props.onNavigate();
-          router.history.push(ARTIFACTS_PATH);
+          void navigate({ to: "/artifacts" });
         }}
       >
         <LayoutGridIcon aria-hidden className="size-3.5 shrink-0" />

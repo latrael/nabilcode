@@ -57,6 +57,8 @@ interface ComposerPrimaryActionsProps {
   canResume?: boolean;
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
+  /** The message posts a note: it never steers or queues, and the button reads "Add note". */
+  noteMode?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
@@ -239,6 +241,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canResume = false,
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
+  noteMode = false,
   onSubmitMessage,
   onResume,
   onPreviousPendingQuestion,
@@ -254,10 +257,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
+  const runsTurn = isRunning && !noteMode;
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
-      running: isRunning,
+      running: runsTurn,
       activeTurnDefault: followUpBehavior,
       canSteer,
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
@@ -373,13 +377,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? "Resume thread"
     : isEditingQueuedMessage
       ? "Update queued message"
-      : compactsBeforeSend
-        ? "Compact and send"
-        : isQueuing
-          ? "Queue message"
-          : isRunning
-            ? "Steer message"
-            : "Submit message";
+      : noteMode
+        ? "Add note"
+        : compactsBeforeSend
+          ? "Compact and send"
+          : isQueuing
+            ? "Queue message"
+            : runsTurn
+              ? "Steer message"
+              : "Submit message";
   const submitStatus = isEnvironmentUnavailable
     ? "Environment disconnected"
     : (sendDisabledReason ??
@@ -394,21 +400,27 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     submitStatus ??
     (compactsBeforeSend
       ? `Summarize ${compactTokens} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : runsTurn && !isEditingQueuedMessage && canSteer
         ? `Click to ${followUpBehavior}, ${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}-click${alternateShortcutLabel ? ` or ${alternateShortcutLabel}` : ""} to ${alternateAction}`
         : submitLabel);
 
   const plainSend =
-    !isSendBusy && !showResume && !isEditingQueuedMessage && !isRunning && !stageBackdropVariant;
+    !isSendBusy &&
+    !showResume &&
+    !isEditingQueuedMessage &&
+    !runsTurn &&
+    (!stageBackdropVariant || noteMode);
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
         "relative isolate flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-md text-xs font-medium transition-colors duration-150 enabled:cursor-pointer disabled:pointer-events-none sm:h-6 [&_svg]:pointer-events-none",
         plainSend ? "px-3" : "w-8 sm:w-6",
-        stageBackdropVariant
+        stageBackdropVariant && !noteMode
           ? "bg-transparent text-white enabled:hover:brightness-110 disabled:opacity-64"
-          : "bg-foreground text-card enabled:hover:bg-foreground/85 disabled:bg-foreground/12 disabled:text-muted-foreground",
+          : noteMode
+            ? "bg-note-label text-white enabled:hover:bg-note-label/85 disabled:bg-note-label/30 dark:text-background"
+            : "bg-foreground text-card enabled:hover:bg-foreground/85 disabled:bg-foreground/12 disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
       onClick={(event) => {
@@ -427,7 +439,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       }
       aria-label={submitStatus ?? submitLabel}
     >
-      {stageBackdropVariant ? (
+      {stageBackdropVariant && !noteMode ? (
         <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
@@ -438,9 +450,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
-      ) : isRunning && isQueuing ? (
+      ) : noteMode ? (
+        "Add note"
+      ) : runsTurn && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
-      ) : isRunning ? (
+      ) : runsTurn ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
       ) : stageBackdropVariant ? (
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">

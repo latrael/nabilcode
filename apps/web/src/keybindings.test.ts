@@ -683,6 +683,26 @@ describe("resolveShortcutCommand", () => {
     );
   });
 
+  it("toggles Ask and Note with mod+shift+n and leaves new local threads on mod+alt+shift+n", () => {
+    const options = { platform: "MacIntel", context: { terminalFocus: false } };
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "n", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+      "composer.toggleNote",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "n", metaKey: true, shiftKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+      "chat.newLocal",
+    );
+  });
+
   it("navigates history with mod+[ and mod+] outside the terminal", () => {
     const back = event({ key: "[", code: "BracketLeft", metaKey: true });
     const forward = event({ key: "]", code: "BracketRight", ctrlKey: true });

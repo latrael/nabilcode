@@ -91,7 +91,7 @@ import {
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
 } from "../../composer-logic";
-import { channelNameForTitle, composerPlaceholderForChannel } from "../../composerPlaceholder";
+import { composerPlaceholder } from "../../composerPlaceholder";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
 import { threadHasStarted } from "../../lib/chatThreadActions";
 import {
@@ -231,7 +231,6 @@ import {
   getComposerReasoningStep,
   resolveMentionTargetOptions,
 } from "./composerProviderState";
-import { resolveLastAgentSelection, useComposerNoteModeStore } from "./composerNoteMode";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
@@ -295,7 +294,7 @@ import {
   countPreparingComposerImages,
   usePreparingComposerImages,
 } from "./preparingComposerImages";
-import { ComposerControl } from "./ComposerControl";
+import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { usePromptSuggestion } from "./usePromptSuggestion";
@@ -329,6 +328,7 @@ export interface ChatComposerHandle {
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
+  toggleNoteMode: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
   isCaretAtStart: () => boolean;
@@ -367,8 +367,8 @@ export interface ChatComposerHandle {
     routableProviderInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
     lastUsedModelByInstance: ReadonlyMap<ProviderInstanceId, string>;
-    /** Where a message without an @mention goes; null posts it as a note. */
-    lastAgentSelection: ModelSelection | null;
+    /** The thread is in Note mode: the next message is posted for the user, not a model. */
+    noteMode: boolean;
     /** Set in the Team thread: handles an @mention can name, and the Lead's target. */
     team: { members: ReadonlyArray<PromptTeamMember>; lead: ModelSelection | null } | null;
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
@@ -1029,30 +1029,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           lastUsedModelByInstance,
         })
       : null;
-  const noteThreadKey = scopedThreadKey(routeThreadRef);
-  const noteMode = useComposerNoteModeStore(
-    (state) => state.noteThreadKeys[noteThreadKey] === true,
-  );
-  const toggleNoteMode = useComposerNoteModeStore((state) => state.toggle);
-  // In the Team thread a message with no @ goes to the Lead, whoever spoke last.
-  const lastAgentSelection =
-    multipleModelSelections === null
-      ? !noteMode && teamThread?.leadSelection != null
-        ? teamThread.leadSelection
-        : resolveLastAgentSelection({
-            runs: activeThreadRuns,
-            noteMode,
-            isRoutable: (selection) =>
-              routableProviderInstanceEntries.some(
-                (entry) => entry.instanceId === selection.instanceId,
-              ),
-          })
-      : null;
+  // A group send always runs its models, so Note mode waits until it is a single-model draft.
+  const noteMode = composerDraft?.noteMode === true && multipleModelSelections === null;
+  const toggleNoteMode = useStableCallback(() => {
+    if (multipleModelSelections !== null) return;
+    useComposerDraftStore.getState().setNoteMode(composerDraftTarget, !noteMode);
+  });
+  // In the Team thread a message with no @ goes to the Lead.
+  const leadSelection =
+    multipleModelSelections === null && !noteMode ? (teamThread?.leadSelection ?? null) : null;
   const mentionSelection = promptProviderRouting?.switchedByMention
     ? promptProviderRouting.modelSelection
     : null;
-  // An @mention wins; otherwise the channel keeps talking to its last agent.
-  const addressedSelection = mentionSelection ?? lastAgentSelection;
+  // An @mention or the Lead is a target other than the picked model, so the row names it.
+  const addressedSelection = noteMode ? null : (mentionSelection ?? leadSelection);
   const addressedEntry = addressedSelection
     ? providerInstanceEntries.find((entry) => entry.instanceId === addressedSelection.instanceId)
     : undefined;
@@ -1075,21 +1065,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }) ?? (mentionSelection ? undefined : addressedSelection.options),
         }
       : null;
-  // No model is picked in the composer, so starting a new worktree waits for an @mention.
-  const worktreeNeedsMention =
-    props.createsWorktree &&
-    multipleModelSelections === null &&
-    mentionTarget === null &&
-    prompt.trim().length > 0;
   const sendDisabledReason =
     baseSendDisabledReason ??
-    (worktreeNeedsMention ? "@ a model to start work in a new worktree" : null);
+    (noteMode && props.createsWorktree ? "Switch to Ask to start work in a new worktree." : null);
   const isSendDisabled = sendDisabledReason !== null;
   // Compaction resumes the thread's own cold session, so only a message to that model offers it.
   const resumeCompactionTokens =
-    mentionTarget !== null && mentionTarget.instanceId === selectedInstanceId
-      ? props.resumeCompactionTokens
-      : null;
+    noteMode || (mentionTarget !== null && mentionTarget.instanceId !== selectedInstanceId)
+      ? null
+      : props.resumeCompactionTokens;
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
@@ -1347,11 +1331,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     iconOnlyBlockCount: restingControlsIconOnlyBlockCount,
     controlsVisible: restingControlsVisible,
   } = useRestingComposerControlsLayout(inlineRestingControlsHost);
-  const {
-    attachControls: attachExpandedComposerControls,
-    hiddenBlockCount: expandedControlsHiddenBlockCount,
-    iconOnlyBlockCount: expandedControlsIconOnlyBlockCount,
-  } = useRestingComposerControlsLayout(null, true);
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
@@ -2580,6 +2559,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     restoreStashEntryStable,
     deleteStashEntryStable,
     toggleStashMenuStable,
+    stashDraftStable,
   } = useComposerStash({
     environmentId,
     composerDraftTarget,
@@ -2636,16 +2616,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     panelAnimationsActive,
     panelAnimationDurationMs,
   );
-  const restingHiddenBlockCount = showInlineRestingControls
-    ? restingControlsHiddenBlockCount
-    : composerControlsCollapsed
-      ? 0
-      : expandedControlsHiddenBlockCount;
-  const iconOnlyBlockCount = showInlineRestingControls
-    ? restingControlsIconOnlyBlockCount
-    : composerControlsCollapsed
-      ? 0
-      : expandedControlsIconOnlyBlockCount;
+  // The expanded footer wraps instead of hiding controls; only the resting row measures.
+  const restingHiddenBlockCount = showInlineRestingControls ? restingControlsHiddenBlockCount : 0;
+  const iconOnlyBlockCount = showInlineRestingControls ? restingControlsIconOnlyBlockCount : 0;
   const composerControls = (
     <ComposerControlsBar
       environmentId={environmentId}
@@ -2693,13 +2666,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onModelPickerOpenChange={setIsComposerModelPickerOpen}
       modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
       getModelDisabledReason={getModelDisabledReason}
-      channelName={channelNameForTitle(activeThread?.title)}
       routingTarget={mentionTarget}
-      modelPickerVisible={multipleModelSelections !== null}
-      worktreeNeedsMention={worktreeNeedsMention}
       noteMode={noteMode}
-      noteToggleVisible={multipleModelSelections === null && activeThreadRuns.length > 0}
-      onToggleNoteMode={() => toggleNoteMode(noteThreadKey)}
+      noteDisabledReason={
+        multipleModelSelections !== null ? "A group send always runs its models." : null
+      }
+      onToggleNoteMode={toggleNoteMode}
     />
   );
   // An open question owns the space above the composer. Only a machine problem,
@@ -3296,6 +3268,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
         }
       },
+      toggleNoteMode,
       toggleModelPicker: () => {
         if (isComposerModelPickerOpen) {
           setIsComposerModelPickerOpen(false);
@@ -3432,7 +3405,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         routableProviderInstanceEntries,
         modelOptionsByInstance,
         lastUsedModelByInstance,
-        lastAgentSelection,
+        noteMode,
         team:
           teamThread === null
             ? null
@@ -3504,7 +3477,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routableProviderInstanceEntries,
       modelOptionsByInstance,
       lastUsedModelByInstance,
-      lastAgentSelection,
+      noteMode,
+      toggleNoteMode,
       teamThread,
       compactThreadContextStable,
     ],
@@ -3559,19 +3533,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusComposer={focusComposer}
     />
   ) : null;
-  const composerMentionButton = (
-    <button
-      type="button"
-      aria-label="Mention a file or Cabinet note"
-      className="me-2 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border px-1.5 font-mono text-xs text-warning-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={() => {
-        insertComposerTextAtEndStable("@", { ensureLeadingBoundary: true });
-      }}
-    >
-      @
-    </button>
+  // The "⋯" menu owns composer.mode only while no chip or context strip names the permissions.
+  const overflowOwnsModeShortcut =
+    !props.permissionsShownInStrip && compatibleRuntimeMode === props.defaultRuntimeMode;
+  const composerOverflowMenu = (
+    <CompactComposerControlsMenu
+      runtimeMode={compatibleRuntimeMode}
+      runtimeModeOptions={compatibleRuntimeModeOptions}
+      ownsModeShortcut={overflowOwnsModeShortcut}
+      onRuntimeModeChange={handleRuntimeModeChange}
+      onInsertMention={() => insertComposerTextAtEndStable("@", { ensureLeadingBoundary: true })}
+      onInsertSlashCommand={() =>
+        insertComposerTextAtEndStable("/", { ensureLeadingBoundary: true })
+      }
+      canStash={composerSendState.hasSendableContent && !activePendingProgress}
+      stashShortcutLabel={shortcutLabelForCommand(keybindings, "composer.stash", {
+        context: { terminalFocus: false, terminalOpen, modelPickerOpen: false },
+      })}
+      onStash={stashDraftStable}
+      stashedCount={stashQueue.length}
+      onOpenStash={toggleStashMenuStable}
+      onFreshSession={props.onFreshSession}
+      multipleModels={
+        routeKind === "draft" && supportsMultipleModels
+          ? {
+              active: multipleModelSelections !== null,
+              onToggle: () =>
+                setMultipleModelSelections(
+                  multipleModelSelections === null ? [selectedModelSelection] : null,
+                ),
+            }
+          : null
+      }
+    />
   );
+  const noteModeShortcutLabel = shortcutLabelForCommand(keybindings, "composer.toggleNote", {
+    context: { terminalFocus: false, terminalOpen, modelPickerOpen: false },
+  });
   return (
     <form
       ref={composerFormRef}
@@ -3664,6 +3662,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"
+          data-note-mode={noteMode || undefined}
           className={composerProviderState.composerFrameClassName}
         >
           <div
@@ -3699,7 +3698,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       theme={resolvedTheme}
                     />
                   ) : (
-                    composerPlaceholderForChannel(activeThread?.title)
+                    composerPlaceholder(noteMode)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
@@ -3880,8 +3879,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               : "Type your own answer, or leave this blank to use the selected option"
                           : projectSelectionRequired
                             ? "Choose a project above to start a thread"
-                            : (offeredPromptSuggestion ??
-                              composerPlaceholderForChannel(activeThread?.title))
+                            : (offeredPromptSuggestion ?? composerPlaceholder(noteMode))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -3944,53 +3942,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div
                 data-chat-composer-footer="true"
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible border-t border-border/60 px-2 py-1",
+                  "flex min-w-0 flex-wrap items-center gap-1 overflow-visible px-2 py-1.5",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     speechInput.state.phase === "idle" &&
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
-                  <div className="me-2">{composerAttachButton}</div>
-                ) : null}
-                {!dictationTakesFooter && !activePendingProgress ? composerMentionButton : null}
-                {!dictationTakesFooter && !activePendingProgress ? (
-                  <ComposerControl
-                    size="xs"
-                    aria-label="Slash command"
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() =>
-                      insertComposerTextAtEndStable("/", { ensureLeadingBoundary: true })
-                    }
-                  >
-                    /
-                  </ComposerControl>
-                ) : null}
+                <div
+                  data-chat-composer-controls="footer"
+                  data-chat-composer-footer-controls="true"
+                  className={cn(
+                    "relative flex min-w-0 flex-wrap items-center gap-1",
+                    dictationTakesFooter && "hidden",
+                  )}
+                >
+                  {composerControls}
+                  {composerAttachButton}
+                  {speechInput.available ? (
+                    <ComposerSpeechButton
+                      state={speechInput.state}
+                      shortcutLabel={dictationShortcutLabel}
+                      disabled={dictationDisabled}
+                      onStart={() => void speechInput.start()}
+                    />
+                  ) : null}
+                </div>
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className="ms-auto flex min-w-0 flex-nowrap items-center justify-end gap-1.5"
                 >
-                  <div
-                    ref={attachExpandedComposerControls}
-                    data-chat-composer-controls="footer"
-                    data-chat-composer-footer-controls="true"
-                    className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-start gap-0.5",
-                      dictationTakesFooter && "hidden",
-                    )}
-                  >
-                    {composerControls}
-                  </div>
-                  {composerSendState.hasSendableContent && !dictationTakesFooter ? (
-                    <span className="hidden shrink-0 text-2xs text-muted-foreground/70 @min-[480px]/composer-surface:inline">
-                      ⏎ send
-                    </span>
-                  ) : null}
+                  {dictationTakesFooter || activePendingProgress ? null : composerOverflowMenu}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
@@ -4030,6 +4016,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canResume={showResumeAction}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
+                    noteMode={noteMode}
                     onSubmitMessage={handleSubmitMessageStable}
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
@@ -4040,26 +4027,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {speechInput.available ? (
-                      <>
-                        <ComposerSpeechRecordingPill
-                          state={speechInput.state}
-                          progress={null}
-                          finishShortcutLabel={dictationShortcutLabel}
-                          cancelShortcutLabel="Esc"
-                          level={speechInput.level}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                          onStop={() => void speechInput.stop()}
-                          onCancel={() => speechInput.cancel()}
-                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                        />
-                        <ComposerSpeechButton
-                          state={speechInput.state}
-                          shortcutLabel={dictationShortcutLabel}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                        />
-                      </>
+                      <ComposerSpeechRecordingPill
+                        state={speechInput.state}
+                        progress={null}
+                        finishShortcutLabel={dictationShortcutLabel}
+                        cancelShortcutLabel="Esc"
+                        level={speechInput.level}
+                        disabled={dictationDisabled}
+                        onStart={() => void speechInput.start()}
+                        onStop={() => void speechInput.stop()}
+                        onCancel={() => speechInput.cancel()}
+                        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                      />
                     ) : null}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
@@ -4104,6 +4083,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </ComposerSurface.Main>
       </div>
+      {noteModeShortcutLabel && !isComposerFooterCompact && !isComposerCollapsedMobile ? (
+        <p
+          data-chat-composer-hint="true"
+          className="mt-1.5 text-center text-muted-foreground/70 text-xs"
+        >
+          {noteModeShortcutLabel} switches between Ask and Note
+        </p>
+      ) : null}
     </form>
   );
 });

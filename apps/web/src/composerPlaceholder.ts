@@ -1,9 +1,7 @@
-export const DEFAULT_COMPOSER_PLACEHOLDER = "Message #channel (tag @gemini, @claude, or @codex)";
+export const DEFAULT_COMPOSER_PLACEHOLDER = "Ask anything, or describe what to build…";
 
-export function channelNameForTitle(title: string | undefined): string {
-  return title?.replace(/^#+\s*/, "").trim() || "new-channel";
-}
-
-export function composerPlaceholderForChannel(title: string | undefined): string {
-  return `Message #${channelNameForTitle(title)} (tag @gemini, @claude, or @codex)`;
+export function composerPlaceholder(noteMode: boolean): string {
+  return noteMode
+    ? "Write a note for yourself. No model will reply."
+    : DEFAULT_COMPOSER_PLACEHOLDER;
 }

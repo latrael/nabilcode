@@ -900,19 +900,17 @@ export function useComposerSend(input: ComposerSendInput) {
           ? mentionedTargets[0]!
           : resolvePromptProviderRouting(routingInput);
     const queuedAgentSelections = mentionedTargets.slice(1).map((target) => target.modelSelection);
-    // An @mention wins; otherwise the channel keeps talking to its last agent, if it has one.
+    // An @mention wins; otherwise the Team thread's Lead, else the model picked in the composer.
     const addressedSelection =
       promptProviderRouting?.switchedByMention === true
         ? promptProviderRouting.modelSelection
         : multipleModelSelections === null
-          ? sendCtx.lastAgentSelection
+          ? (sendCtx.team?.lead ?? null)
           : null;
     const postAsNote = shouldPostComposerNote({
-      mentionsModel: addressedSelection !== null,
+      noteMode: sendCtx.noteMode,
       multipleModels: multipleModelSelections !== null,
       messageText: messageTextForSend,
-      phase,
-      dispatchMode,
       submissionIntent,
       freshContext: freshArm !== undefined,
       answersApproval:
