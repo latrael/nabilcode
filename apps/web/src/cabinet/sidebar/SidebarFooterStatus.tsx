@@ -9,7 +9,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { usePrimaryEnvironmentId } from "~/state/environments";
-import { usePowerFeatures } from "~/powerFeatures";
 import { primaryServerProvidersAtom } from "~/state/server";
 import { useCabinetState } from "../data/useCabinet";
 import { nearestLimit } from "./nearLimit.logic";
@@ -58,8 +57,6 @@ export function SidebarUsageIndicator() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
   const providers = useAtomValue(primaryServerProvidersAtom);
-  // The Usage page is a power feature; Providers settings shows the same windows.
-  const powerFeatures = usePowerFeatures();
   const nowMinute = useNowMinute();
   const limit = nearestLimit(providers, Date.parse(`${nowMinute}:00Z`));
   if (limit === null) return null;
@@ -78,7 +75,7 @@ export function SidebarUsageIndicator() {
               aria-label={label}
               onClick={() => {
                 if (isMobile) setOpenMobile(false);
-                void navigate({ to: powerFeatures ? "/usage" : "/settings/providers" });
+                void navigate({ to: "/usage" });
               }}
             >
               <GaugeIcon aria-hidden />
