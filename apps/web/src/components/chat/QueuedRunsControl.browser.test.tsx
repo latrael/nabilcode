@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -76,6 +77,7 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 }));
 
 import "~/index.css";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
 import { act, render as renderUi } from "../../../test/render";
@@ -86,6 +88,8 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 function setup() {
   state.workflow = null;
+  // The automation link is a power feature.
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showPowerFeatures: true });
 }
 
 const baseProps = {

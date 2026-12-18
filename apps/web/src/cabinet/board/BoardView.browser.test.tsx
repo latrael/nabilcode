@@ -62,6 +62,7 @@ it("places cards per preset, drag and promotion, and keeps the one primary ChatV
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    showPowerFeatures: true,
   });
   // A markdown card opened earlier, then docked by switching back to Focus.
   useBoardStore.setState({ layouts: {} });
@@ -166,6 +167,7 @@ it("snaps a card edge drag to the nearest column line and commits a custom layou
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    showPowerFeatures: true,
   });
   useBoardStore.setState({ layouts: {} });
   useBoardStore.getState().openFile(KEY, NOTES);
