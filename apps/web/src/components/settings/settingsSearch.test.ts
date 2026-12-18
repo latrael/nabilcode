@@ -109,7 +109,7 @@ describe("searchSettings", () => {
       showPowerFeatures: false,
     });
     const shown = filterAvailableSettingsSearchItems({ ...availability, showPowerFeatures: true });
-    const powerIds = ["scheduled-tasks", "keybinding-usage.open"];
+    const powerIds = ["scheduled-tasks", "keybinding-pullRequest.copyNumber"];
     for (const id of powerIds) {
       expect(hidden.map((item) => item.id)).not.toContain(id);
       expect(shown.map((item) => item.id)).toContain(id);
