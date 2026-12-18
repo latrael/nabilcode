@@ -100,6 +100,7 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { APP_BASE_NAME } from "~/branding";
+import { usePowerFeatures } from "~/powerFeatures";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -292,6 +293,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
+  const showPowerFeatures = usePowerFeatures();
   const summary =
     useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
     text.trim().split(/\r?\n/, 1)[0] ??
@@ -340,7 +342,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         {expanded ? (
           <div className={MESSAGE_ACTIONS_CLASS}>
             <div className="flex shrink-0 items-center gap-2">
-              {scheduledTaskId ? (
+              {scheduledTaskId && showPowerFeatures ? (
                 <Link
                   to="/settings/scheduled-tasks"
                   search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}

@@ -54,6 +54,7 @@ import { TriageDraftHero } from "./TriageDraftHero";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { usePowerFeatures } from "~/powerFeatures";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -86,6 +87,7 @@ export function DraftHeroHeadline({
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
+  const showPowerFeatures = usePowerFeatures();
   const applyStickyState = useComposerDraftStore((store) => store.applyStickyState);
   const setModelSelection = useComposerDraftStore((store) => store.setModelSelection);
   const openAddProject = () => openCommandPalette({ open: "add-project" });
@@ -387,7 +389,7 @@ export function DraftHeroHeadline({
       </Tooltip>
     ) : null;
 
-  if (isScratchDraft && isTriageDraftPrompt) {
+  if (isScratchDraft && isTriageDraftPrompt && showPowerFeatures) {
     const environment = environments.find(
       (entry) => entry.environmentId === activeProject.environmentId,
     );

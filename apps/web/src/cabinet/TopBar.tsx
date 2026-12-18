@@ -29,6 +29,7 @@ import { BOARD_PRESET_IDS } from "./board/presets";
 import { useActiveProjectRef } from "./board/useActiveProjectRef";
 import { CabinetStatusChips } from "./CabinetStatusChips";
 import { activeTopBarView, TOP_BAR_VIEWS } from "./TopBar.logic";
+import { usePowerFeatures } from "../powerFeatures";
 
 const selectDefaultLayout = () => DEFAULT_LAYOUT;
 
@@ -153,6 +154,7 @@ export function TopBar(props: { readonly leading: ReactNode }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const active = useActiveProjectRef();
   const onBoardRoute = !isAppModalPage(pathname);
+  const showPowerFeatures = usePowerFeatures();
   return (
     <header
       data-cabinet-top-bar=""
@@ -172,10 +174,10 @@ export function TopBar(props: { readonly leading: ReactNode }) {
         <WorkspaceLabel />
         <SearchBox />
       </div>
-      {onBoardRoute ? <BoardControls /> : <span />}
+      {onBoardRoute && showPowerFeatures ? <BoardControls /> : <span />}
       <div className="flex min-w-0 items-center justify-end gap-1">
         {active === null ? null : <CabinetStatusChips environmentId={active.environmentId} />}
-        <DashboardButton current={pathname === "/dashboard"} />
+        {showPowerFeatures ? <DashboardButton current={pathname === "/dashboard"} /> : null}
       </div>
     </header>
   );

@@ -58,6 +58,7 @@ import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
+import { usePowerFeatures } from "~/powerFeatures";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
@@ -115,6 +116,7 @@ export function useComposerMenuItems({
   /** Set in the Team thread, where roster handles join the `@` menu. */
   readonly teamThread?: TeamThreadContext | null;
 }) {
+  const showPowerFeatures = usePowerFeatures();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
@@ -221,7 +223,7 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
-        ...(teamThread === null
+        ...(teamThread === null || !showPowerFeatures
           ? []
           : matchTeamMemberItems({
               usage: teamThread.usage,
@@ -273,7 +275,7 @@ export function useComposerMenuItems({
           label: "/model",
           description: "Switch response model for this thread",
         },
-        ...(sideChatAvailable
+        ...(sideChatAvailable && showPowerFeatures
           ? ([
               {
                 id: "slash:side",

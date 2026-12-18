@@ -8,6 +8,7 @@ import {
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
+import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
@@ -99,17 +100,27 @@ export const scratchFolderRoot = (
     home,
   );
 
-/** Roots the No project used before: the default and every earlier setting, minus `current`. */
+/** The General folder a fresh install uses, when this host allows it. */
+export const artifactsFolderRoot = (path: Path.Path, home: string) =>
+  path.join(home, "Code", "artifacts");
+
+/** Roots the No project used before: the old defaults and every earlier setting, minus `current`. */
 const previousScratchFolderRoots = (
   settings: Pick<ServerSettingsSchema, "scratchDirectory" | "previousScratchDirectories">,
+  current: string,
+  defaultRoots: ReadonlyArray<string>,
   baseDir: string,
   path: Path.Path,
   home: string,
 ) => {
-  const current = scratchFolderRoot(settings, baseDir, path, home);
   const roots = new Set<string>();
-  for (const scratchDirectory of ["", ...settings.previousScratchDirectories].toReversed()) {
-    const root = scratchFolderRoot({ scratchDirectory }, baseDir, path, home);
+  const candidates = [
+    ...settings.previousScratchDirectories
+      .toReversed()
+      .map((scratchDirectory) => scratchFolderRoot({ scratchDirectory }, baseDir, path, home)),
+    ...defaultRoots,
+  ];
+  for (const root of candidates) {
     if (root !== null && root !== current) roots.add(root);
   }
   return [...roots];
@@ -278,6 +289,12 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const home = yield* HostProcess.HomeDirectory;
+  const legacyRoot = path.resolve(config.baseDir, "scratch");
+  const artifactsRoot = artifactsFolderRoot(path, home);
+  // A worktree's dev home must not reach into the developer's real ~/Code/artifacts.
+  const useArtifactsDefault =
+    (yield* resolveWorktreeT3Home(config.baseDir)) !== path.resolve(config.baseDir);
+  const defaultRoots = useArtifactsDefault ? [artifactsRoot, legacyRoot] : [legacyRoot];
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
@@ -315,7 +332,7 @@ const make = Effect.gen(function* () {
   // Only answers are cached; a failed git check (say, a timeout on a busy machine) is asked again.
   const probed = new Map<string, Result.Result<string, ScratchUnavailableError>>();
   // Scratch inside a checkout would inherit its git status and checkpoints; require a folder outside work trees.
-  const probeRoot = (root: string, scratchDirectory: string | undefined) =>
+  const probeRoot = (root: string, scratchDirectory: string | undefined, quiet = false) =>
     nearestExisting(root).pipe(
       Effect.flatMap(gitWorkflow.repositoryRoot),
       Effect.catchIf(isGitMissing, () => Effect.succeed(null)),
@@ -327,13 +344,42 @@ const make = Effect.gen(function* () {
             repositoryRoot,
             ...(scratchDirectory === undefined ? {} : { scratchDirectory }),
           });
-          return Effect.logWarning(unavailable.message).pipe(Effect.as(Result.fail(unavailable)));
+          return (quiet ? Effect.void : Effect.logWarning(unavailable.message)).pipe(
+            Effect.as(Result.fail(unavailable)),
+          );
         },
       ),
       Effect.tap((result) => Effect.sync(() => probed.set(root, result))),
     );
+  // The preferred default needs a real, writable place outside any work tree; else the old default stands.
+  const probeArtifactsRoot = nearestExisting(artifactsRoot).pipe(
+    Effect.flatMap((existing) =>
+      fileSystem.stat(existing).pipe(
+        Effect.flatMap((info) =>
+          info.type === "Directory"
+            ? fileSystem.access(existing, { writable: true }).pipe(Effect.as(true))
+            : Effect.succeed(false),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
+    ),
+    Effect.flatMap((writable) =>
+      writable
+        ? Effect.suspend(() => {
+            const cached = probed.get(artifactsRoot);
+            return cached === undefined
+              ? probeRoot(artifactsRoot, undefined, true)
+              : Effect.succeed(cached);
+          })
+        : Effect.succeed(Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir }))),
+    ),
+  );
   const scratchProbe = Effect.gen(function* () {
     const settings = yield* settingsNow;
+    if (settings.scratchDirectory === "" && useArtifactsDefault) {
+      const preferred = yield* probeArtifactsRoot;
+      if (Result.isSuccess(preferred)) return preferred;
+    }
     const scratchDirectory =
       settings.scratchDirectory === "" ? undefined : settings.scratchDirectory;
     const root = scratchFolderRoot(settings, config.baseDir, path, home);
@@ -388,7 +434,14 @@ const make = Effect.gen(function* () {
     function* (probedRoot: string) {
       const settings = yield* settingsNow;
       let previous: Option.Option<{ readonly id: ProjectId }> = Option.none();
-      for (const root of previousScratchFolderRoots(settings, config.baseDir, path, home)) {
+      for (const root of previousScratchFolderRoots(
+        settings,
+        probedRoot,
+        defaultRoots,
+        config.baseDir,
+        path,
+        home,
+      )) {
         previous = yield* scratchProjectRoot(root).pipe(Effect.flatMap(findProject));
         if (Option.isSome(previous)) break;
       }
@@ -617,7 +670,9 @@ const make = Effect.gen(function* () {
     Stream.concat(Stream.fromEffect(settingsNow), serverSettings.streamChanges).pipe(
       // A setting never changed leaves nothing to move, so startup skips the git check.
       Stream.filter(
-        (settings) => previousScratchFolderRoots(settings, config.baseDir, path, home).length > 0,
+        (settings) =>
+          settings.previousScratchDirectories.length > 0 ||
+          (settings.scratchDirectory === "" && useArtifactsDefault),
       ),
       Stream.map((settings) => settings.scratchDirectory),
       Stream.changes,

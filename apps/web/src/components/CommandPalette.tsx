@@ -114,6 +114,7 @@ import {
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
 import { useClientSettings } from "../hooks/useSettings";
+import { usePowerFeatures } from "../powerFeatures";
 import { useFollowFinishedTasks } from "../cabinet/dashboard/followFinishedTasks";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
@@ -264,7 +265,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+import { useCanShareWithGuest } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
@@ -475,6 +476,7 @@ function OpenCommandPaletteDialog(props: {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const [followFinishedTasks, setFollowFinishedTasks] = useFollowFinishedTasks();
+  const showPowerFeatures = usePowerFeatures();
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -556,8 +558,8 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
-  const canShareActiveThreadWithGuest = useAtomValue(
-    canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
+  const canShareActiveThreadWithGuest = useCanShareWithGuest(
+    activeThread?.environmentId ?? ("" as EnvironmentId),
   );
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
@@ -1436,7 +1438,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (triageEnvironmentId !== null && canTriage) {
+  if (showPowerFeatures && triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
       value: "action:triage",
@@ -1544,6 +1546,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
+    showPowerFeatures &&
     activeThread !== null &&
     threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
   ) {
@@ -1658,7 +1661,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (activeBoard !== null) {
+  if (showPowerFeatures && activeBoard !== null) {
     actionItems.push({
       kind: "action",
       value: "action:split-board-across-projects",
@@ -1756,7 +1759,7 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
-  if (environments.some((environment) => environment.serverConfig !== null)) {
+  if (showPowerFeatures && environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
@@ -1811,40 +1814,42 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  actionItems.push({
-    kind: "action",
-    value: "action:dashboard",
-    searchTerms: ["dashboard", "projects", "overview", "all projects", "status", "home"],
-    title: "Open dashboard",
-    icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/dashboard" });
-    },
-  });
+  if (showPowerFeatures) {
+    actionItems.push({
+      kind: "action",
+      value: "action:dashboard",
+      searchTerms: ["dashboard", "projects", "overview", "all projects", "status", "home"],
+      title: "Open dashboard",
+      icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/dashboard" });
+      },
+    });
 
-  actionItems.push({
-    kind: "action",
-    value: "action:follow-finished-tasks",
-    searchTerms: ["follow", "finished", "tasks", "auto", "now playing", "switch", "dashboard"],
-    title: "Follow finished tasks",
-    description: followFinishedTasks ? "On. Select to turn off" : "Off. Select to turn on",
-    icon: <CirclePlayIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      setFollowFinishedTasks(!followFinishedTasks);
-    },
-  });
+    actionItems.push({
+      kind: "action",
+      value: "action:follow-finished-tasks",
+      searchTerms: ["follow", "finished", "tasks", "auto", "now playing", "switch", "dashboard"],
+      title: "Follow finished tasks",
+      description: followFinishedTasks ? "On. Select to turn off" : "Off. Select to turn on",
+      icon: <CirclePlayIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        setFollowFinishedTasks(!followFinishedTasks);
+      },
+    });
 
-  actionItems.push({
-    kind: "action",
-    value: "action:usage",
-    searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
-    title: "Open usage",
-    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "usage.open",
-    run: async () => {
-      await navigate({ to: "/usage" });
-    },
-  });
+    actionItems.push({
+      kind: "action",
+      value: "action:usage",
+      searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
+      title: "Open usage",
+      icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "usage.open",
+      run: async () => {
+        await navigate({ to: "/usage" });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title = direction === 1 ? "Focus Next Workspace Area" : "Focus Previous Workspace Area";

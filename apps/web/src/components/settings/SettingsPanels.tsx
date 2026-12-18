@@ -1845,7 +1845,7 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["scratchDirectory"]}
             {...searchableSetting("general-folder")}
-            description="Where threads without a project work, each in its own folder, such as ~/Code/General. It can't be inside a Git repository. Leave empty to use the nabilcode home's scratch folder."
+            description="Where threads without a project work, each in its own folder, such as ~/Code/General. It can't be inside a Git repository. Leave empty to use ~/Code/artifacts."
             resetAction={
               mixedScratchDirectory || settings.scratchDirectory !== "" ? (
                 <SettingResetButton
@@ -1861,7 +1861,7 @@ export function ThreadsSettingsPanel() {
                 value={mixedScratchDirectory ? "" : settings.scratchDirectory}
                 onCommit={(next) => updateSettings({ scratchDirectory: next.trim() })}
                 normalizeDraft={resolvePastedPath}
-                placeholder={mixedScratchDirectory ? "Mixed" : "Default"}
+                placeholder={mixedScratchDirectory ? "Mixed" : "~/Code/artifacts"}
                 spellCheck={false}
                 aria-label="General folder"
               />

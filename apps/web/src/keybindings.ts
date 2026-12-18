@@ -21,6 +21,8 @@ import {
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
+import { arePowerFeaturesEnabled } from "./powerFeatures";
+import { isPowerFeatureCommand } from "./powerFeatures.logic";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
 export { shortcutKeyFromEvent } from "@t3tools/shared/keybindings";
@@ -42,6 +44,8 @@ export interface ShortcutMatchContext {
 
 interface ShortcutMatchOptions {
   platform?: string;
+  /** Defaults to the client setting. */
+  showPowerFeatures?: boolean;
   context?: Partial<ShortcutMatchContext>;
 }
 
@@ -187,9 +191,12 @@ export function resolveShortcutCommand(
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
+  const showPowerFeatures = options?.showPowerFeatures ?? arePowerFeaturesEnabled();
+
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;
+    if (!showPowerFeatures && isPowerFeatureCommand(binding.command)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
     if (!matchesKeybindingShortcut(event, shortcutForContext(binding, context), platform)) continue;
     return binding.command;

@@ -19,7 +19,7 @@ import { flushSync } from "react-dom";
 
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useProject, useServerConfigs, useThreadShellsForProjectRefs } from "../state/entities";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
@@ -68,6 +68,8 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { usePowerFeatures } from "~/powerFeatures";
 
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
@@ -621,7 +623,14 @@ export const BranchToolbar = memo(function BranchToolbar({
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  const serverConfig = useServerConfigs().get(environmentId);
+  // Worktree pickers belong to project threads; a No project thread has none unless power features are on.
+  const hideWorktreePickers =
+    !usePowerFeatures() &&
+    activeProject !== null &&
+    isScratchProject(activeProject, serverConfig?.scratchWorkspaceRoot);
+  const canUsePreviousWorktree =
+    !isServerThread && !envModeLocked && !forceNewWorktree && !hideWorktreePickers;
   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
   const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
   const previousWorktreeSeed = canUsePreviousWorktree
@@ -786,7 +795,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               ) : null}
             </>
           )}
-          {showGitControls ? (
+          {showGitControls && !hideWorktreePickers ? (
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}

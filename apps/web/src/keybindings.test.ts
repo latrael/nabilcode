@@ -36,6 +36,45 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   };
 }
 
+describe("power feature shortcuts", () => {
+  const bindings = compile([
+    { shortcut: modShortcut("u"), command: "usage.open" },
+    { shortcut: modShortcut("u"), command: "sidebar.toggle" },
+    { shortcut: modShortcut("k", { shiftKey: true }), command: "pullRequest.copyNumber" },
+  ]);
+  const usageOnly = compile([{ shortcut: modShortcut("u"), command: "usage.open" }]);
+  const options = { platform: "Linux", context: { editableFocus: false } };
+
+  it("resolves power commands only while power features are shown", () => {
+    const usage = event({ key: "u", ctrlKey: true });
+    assert.equal(
+      resolveShortcutCommand(usage, bindings, { ...options, showPowerFeatures: true }),
+      "sidebar.toggle",
+    );
+    assert.equal(
+      resolveShortcutCommand(usage, usageOnly, {
+        ...options,
+        showPowerFeatures: true,
+      }),
+      "usage.open",
+    );
+    assert.equal(
+      resolveShortcutCommand(usage, usageOnly, {
+        ...options,
+        showPowerFeatures: false,
+      }),
+      null,
+    );
+    assert.equal(
+      resolveShortcutCommand(event({ key: "k", ctrlKey: true, shiftKey: true }), bindings, {
+        ...options,
+        showPowerFeatures: false,
+      }),
+      null,
+    );
+  });
+});
+
 describe("terminal word navigation", () => {
   it.each(["Win32", "Linux x86_64"])(
     "leaves Ctrl+Arrow to the terminal encoder on %s",
@@ -851,6 +890,7 @@ describe("composer and pull request shortcuts", () => {
       assert.strictEqual(
         resolveShortcutCommand(event({ key, metaKey: true, shiftKey: true }), bindings, {
           platform: "MacIntel",
+          showPowerFeatures: true,
         }),
         command,
       );
@@ -973,6 +1013,7 @@ describe("Usage shortcuts", () => {
     assert.strictEqual(
       resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "Linux",
+        showPowerFeatures: true,
         context: { usagePageOpen: true },
       }),
       "usage.period.day",

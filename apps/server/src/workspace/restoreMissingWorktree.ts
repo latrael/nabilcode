@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
+import { artifactsFolderRoot, scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
@@ -68,15 +68,19 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       if (project === undefined || path.dirname(folder) !== path.resolve(project.workspaceRoot))
         return;
       const settings = yield* serverSettings.getSettings;
-      const root = scratchFolderRoot(
-        settings,
-        serverConfig.baseDir,
-        path,
-        yield* HostProcess.HomeDirectory,
-      );
-      if (root === null) return;
-      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      if (path.dirname(folder) !== root && path.dirname(folder) !== realRoot) return;
+      const home = yield* HostProcess.HomeDirectory;
+      const configured = scratchFolderRoot(settings, serverConfig.baseDir, path, home);
+      const roots =
+        settings.scratchDirectory === ""
+          ? [artifactsFolderRoot(path, home), configured]
+          : [configured];
+      const allowed = new Set<string>();
+      for (const root of roots) {
+        if (root === null) continue;
+        allowed.add(root);
+        allowed.add(yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)));
+      }
+      if (!allowed.has(path.dirname(folder))) return;
       yield* Effect.logWarning("recreating missing scratch folder", {
         threadId: thread.id,
         folder,

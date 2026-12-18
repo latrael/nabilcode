@@ -77,6 +77,8 @@ import { keybindingSearchAnchorId, searchableSetting } from "./settingsSearch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { APP_BASE_NAME } from "~/branding";
+import { usePowerFeatures } from "../../powerFeatures";
+import { isPowerFeatureCommand } from "../../powerFeatures.logic";
 
 function KeybindingPill({ value }: { value: string }) {
   // Keys dedupe repeated parts; a literal "+" in a shortcut splits into empty strings.
@@ -1308,10 +1310,14 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
 function useKeybindingCatalog() {
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
+  const showPowerFeatures = usePowerFeatures();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
+  const visible = showPowerFeatures
+    ? merged
+    : merged.filter((binding) => !isPowerFeatureCommand(binding.command));
   return {
-    commandOptions: buildKeybindingCommandOptions(merged),
-    allRows: buildKeybindingRows(merged),
+    commandOptions: buildKeybindingCommandOptions(visible, showPowerFeatures),
+    allRows: buildKeybindingRows(visible),
   };
 }
 

@@ -170,11 +170,14 @@ export function historicalMessage(
     itemId: item.id,
     providerThreadId: item.providerThreadId,
     status: item.status,
-    kind: item.type,
+    kind: item.type === "user_message" && item.inputIntent === "note" ? "user_note" : item.type,
   };
 }
 
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
+  if (message.kind === "user_note") {
+    return `[Historical user note (written by the user for themselves; not a request); thread=${message.threadId}; item=${message.itemId}]\n${message.text}`;
+  }
   return `[Historical ${message.role}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
 }
 

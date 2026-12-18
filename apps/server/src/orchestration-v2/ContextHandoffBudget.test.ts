@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderDriverKind,
   ProviderInstanceId,
+  MessageId,
   ProviderThreadId,
   RunId,
   ThreadId,
@@ -22,6 +23,7 @@ import {
   handoffCoverage,
   historyCost,
   historyResponseItems,
+  renderHistory,
   selectHistory,
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -164,6 +166,39 @@ describe("handoff budget", () => {
       }),
     );
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
+  });
+
+  it("renders a note as the user's own note, never as a request or an imported run", () => {
+    const note = historicalMessage({
+      id: TurnItemId.make("item:note"),
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      createdBy: "user",
+      creationSource: "web",
+      type: "user_message",
+      messageId: MessageId.make("message:note"),
+      inputIntent: "note",
+      text: "remember to ask about pricing",
+      attachments: [],
+    });
+    assert.equal(note?.role, "user");
+    const rendered = renderHistory([note!], "Context");
+    assert.include(rendered, "Historical user note");
+    assert.include(rendered, "written by the user for themselves");
+    assert.include(rendered, "not a request");
+    assert.notInclude(rendered, "run=imported");
+    assert.include(rendered, "remember to ask about pricing");
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

@@ -17,6 +17,7 @@ import {
   useLocalStorage,
 } from "~/hooks/useLocalStorage";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { arePowerFeaturesEnabled } from "~/powerFeatures";
 import { liveShellEnvironmentIdsAtom } from "~/state/shell";
 import { environmentThreadShells } from "~/state/threads";
 import {
@@ -159,7 +160,9 @@ function watchFinishedTasks(registry: AtomRegistry.AtomRegistry, router: AnyRout
         at: toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? undefined) ?? 0,
       });
     }
-    const picked = pickFinishedThreadToFollow(previous, observations);
+    const picked = arePowerFeaturesEnabled()
+      ? pickFinishedThreadToFollow(previous, observations)
+      : null;
     previous = new Map(observations.map((observation) => [observation.key, observation.status]));
     refs = nextRefs;
     if (picked !== null) pendingKey = picked;

@@ -17,12 +17,14 @@ import { cabinetEnvironment } from "~/state/cabinet";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { ensureLocalApi } from "../../localApi";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { AdvancedSettings } from "./AdvancedSettings";
 import {
   CABINET_AGENT_TOOLS_OFF_REASONS,
   CABINET_STATE_DISPLAY,
@@ -131,59 +133,6 @@ function CabinetSettings({ environmentId }: { readonly environmentId: Environmen
           }
           control={<CabinetStatusBadge status={liveStatus} />}
         />
-        {liveStatus === null ? null : (
-          <SettingsRow
-            title={gt("Agent tools")}
-            description={
-              agentToolsOff === null ? (
-                <T>Agents get Cabinet&rsquo;s MCP tools.</T>
-              ) : (
-                m(CABINET_AGENT_TOOLS_OFF_REASONS[agentToolsOff])
-              )
-            }
-            control={
-              <Badge variant={agentToolsOff === null ? "success" : "secondary"}>
-                {agentToolsOff === null ? gt("Active") : gt("Off")}
-              </Badge>
-            }
-          />
-        )}
-        <SettingsRow
-          serverScoped
-          {...searchableSetting("cabinet-enabled")}
-          settingKeys={["cabinet"]}
-          description={<T>Let this environment read and write your Cabinet library.</T>}
-          control={
-            <Switch
-              checked={cabinet.enabled}
-              onCheckedChange={(checked) =>
-                updateSettings({ cabinet: { enabled: Boolean(checked) } })
-              }
-              aria-label={gt("Cabinet")}
-            />
-          }
-        />
-        <SettingsRow
-          serverScoped
-          {...searchableSetting("cabinet-auto-propose-memories")}
-          settingKeys={["cabinet"]}
-          description={
-            <T>
-              Automatically review completed turns in the background and file durable decisions,
-              preferences, and gotchas as Cabinet memory proposals.
-            </T>
-          }
-          control={
-            <Switch
-              checked={cabinet.autoProposeMemories}
-              disabled={!cabinet.enabled || !canWrite}
-              onCheckedChange={(checked) =>
-                updateSettings({ cabinet: { autoProposeMemories: Boolean(checked) } })
-              }
-              aria-label={gt("Auto-propose memories")}
-            />
-          }
-        />
         <SettingsRow
           serverScoped
           {...searchableSetting("cabinet-base-url")}
@@ -211,13 +160,7 @@ function CabinetSettings({ environmentId }: { readonly environmentId: Environmen
           serverScoped
           {...searchableSetting("cabinet-token")}
           settingKeys={["cabinet"]}
-          description={
-            <T>
-              Optional on the same machine. Attributes writes; agents never get it. For memory
-              review, create it in Cabinet Settings, Agents, with &ldquo;Can review memory
-              proposals&rdquo;.
-            </T>
-          }
+          description={<T>Optional on the same machine. Attributes writes; agents never get it.</T>}
           control={
             <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-72">
               <SecretSourceInput
@@ -242,117 +185,197 @@ function CabinetSettings({ environmentId }: { readonly environmentId: Environmen
         />
         <SettingsRow
           serverScoped
-          {...searchableSetting("cabinet-mcp-transport")}
-          settingKeys={["cabinet"]}
-          description={
-            <T>How agents reach Cabinet&rsquo;s MCP tools. HTTP needs an agent token.</T>
-          }
-          control={
-            <Select
-              value={cabinet.mcpTransport}
-              onValueChange={(value) => {
-                if (isMcpTransport(value)) updateSettings({ cabinet: { mcpTransport: value } });
-              }}
-            >
-              <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("MCP transport")}>
-                <SelectValue>{m(MCP_TRANSPORT_LABELS[cabinet.mcpTransport])}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {CabinetMcpTransport.literals.map((transport) => (
-                  <SelectItem hideIndicator key={transport} value={transport}>
-                    {m(MCP_TRANSPORT_LABELS[transport])}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <SettingsRow
-          serverScoped
-          {...searchableSetting("cabinet-agent-token")}
+          {...searchableSetting("cabinet-include-profile")}
           settingKeys={["cabinet"]}
           description={
             <T>
-              A plain Cabinet token for agents&rsquo; MCP tools. Create it in Cabinet &rarr;
-              Settings &rarr; Agents without review access.
+              Start each new thread with the short profile from your Cabinet, so agents know how you
+              work.
             </T>
           }
           control={
-            <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-72">
-              <SecretSourceInput
-                id="cabinet-agent-token"
-                aria-label={gt("Cabinet agent token")}
-                value={isSecretReference(cabinet.agentToken) ? cabinet.agentToken : ""}
-                configured={agentTokenConfigured}
-                environmentId={environmentId}
-                sources={secretSources}
-                onCommit={(next) => saveAgentToken(next.trim())}
-                onSecretChange={(secret) => saveAgentToken(secret ?? "")}
-                size="sm"
-              />
-              {agentTokenConfigured ? (
-                <Button size="xs" variant="outline" onClick={() => saveAgentToken("")}>
-                  {gt("Clear")}
-                </Button>
-              ) : null}
-            </div>
+            <Switch
+              checked={cabinet.includeProfile}
+              disabled={!cabinet.enabled || !canWrite}
+              onCheckedChange={(checked) =>
+                updateSettings({ cabinet: { includeProfile: Boolean(checked) } })
+              }
+              aria-label={gt("Include my profile in new threads")}
+            />
           }
         />
-        {cabinet.mcpTransport === "stdio" ? (
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("cabinet-cli-command")}
-            settingKeys={["cabinet"]}
-            description={<T>The Cabinet command agents start for MCP over stdio.</T>}
-            control={
-              <DraftInput
-                className="w-full sm:w-72"
-                size="sm"
-                font="mono"
-                value={cabinet.cliCommand}
-                onCommit={(next) => updateSettings({ cabinet: { cliCommand: next.trim() } })}
-                placeholder="cabinet"
-                spellCheck={false}
-                aria-label={gt("Cabinet CLI command")}
-              />
-            }
-          />
-        ) : null}
         <SettingsRow
-          title={gt("Test connection")}
-          description={
-            testResult === null ? (
-              <T>Tries the URL and token above, even before Cabinet is turned on.</T>
-            ) : "error" in testResult ? (
-              <span role="alert" className="text-destructive">
-                {testResult.error}
-              </span>
-            ) : (
-              <span role="status">
-                <CabinetTestSummary status={testResult.status} />
-              </span>
-            )
-          }
+          title={gt("Open Cabinet")}
+          description={<span className="break-all">{baseUrl}</span>}
           control={
             <Button
               size="xs"
               variant="outline"
-              aria-busy={testing}
-              disabled={testing || !canWrite || !tokenValid}
-              onClick={() => void runTest()}
+              disabled={baseUrl === ""}
+              onClick={() => void ensureLocalApi().shell.openExternal(baseUrl)}
             >
-              {/* Keeps the label's width while testing, so the row never reflows. */}
-              <span className="relative">
-                <span className={testing ? "invisible" : undefined}>{gt("Test connection")}</span>
-                {testing ? (
-                  <span className="absolute inset-0 flex items-center justify-center">
-                    <Spinner />
-                  </span>
-                ) : null}
-              </span>
+              {gt("Open Cabinet")}
             </Button>
           }
         />
+        <AdvancedSettings
+          targetIds={[
+            searchableSetting("cabinet-enabled").id,
+            searchableSetting("cabinet-mcp-transport").id,
+            searchableSetting("cabinet-agent-token").id,
+            searchableSetting("cabinet-cli-command").id,
+          ]}
+        >
+          <SettingsRow
+            serverScoped
+            {...searchableSetting("cabinet-enabled")}
+            settingKeys={["cabinet"]}
+            description={<T>Let this environment read and write your Cabinet library.</T>}
+            control={
+              <Switch
+                checked={cabinet.enabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ cabinet: { enabled: Boolean(checked) } })
+                }
+                aria-label={gt("Cabinet")}
+              />
+            }
+          />
+          {liveStatus === null ? null : (
+            <SettingsRow
+              title={gt("Agent tools")}
+              description={
+                agentToolsOff === null ? (
+                  <T>Agents get Cabinet&rsquo;s MCP tools.</T>
+                ) : (
+                  m(CABINET_AGENT_TOOLS_OFF_REASONS[agentToolsOff])
+                )
+              }
+              control={
+                <Badge variant={agentToolsOff === null ? "success" : "secondary"}>
+                  {agentToolsOff === null ? gt("Active") : gt("Off")}
+                </Badge>
+              }
+            />
+          )}
+          <SettingsRow
+            serverScoped
+            {...searchableSetting("cabinet-mcp-transport")}
+            settingKeys={["cabinet"]}
+            description={
+              <T>How agents reach Cabinet&rsquo;s MCP tools. HTTP needs an agent token.</T>
+            }
+            control={
+              <Select
+                value={cabinet.mcpTransport}
+                onValueChange={(value) => {
+                  if (isMcpTransport(value)) updateSettings({ cabinet: { mcpTransport: value } });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-48"
+                  aria-label={gt("MCP transport")}
+                >
+                  <SelectValue>{m(MCP_TRANSPORT_LABELS[cabinet.mcpTransport])}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {CabinetMcpTransport.literals.map((transport) => (
+                    <SelectItem hideIndicator key={transport} value={transport}>
+                      {m(MCP_TRANSPORT_LABELS[transport])}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+          <SettingsRow
+            serverScoped
+            {...searchableSetting("cabinet-agent-token")}
+            settingKeys={["cabinet"]}
+            description={
+              <T>
+                A plain Cabinet token for agents&rsquo; MCP tools. Create it in Cabinet &rarr;
+                Settings &rarr; Agents without review access.
+              </T>
+            }
+            control={
+              <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-72">
+                <SecretSourceInput
+                  id="cabinet-agent-token"
+                  aria-label={gt("Cabinet agent token")}
+                  value={isSecretReference(cabinet.agentToken) ? cabinet.agentToken : ""}
+                  configured={agentTokenConfigured}
+                  environmentId={environmentId}
+                  sources={secretSources}
+                  onCommit={(next) => saveAgentToken(next.trim())}
+                  onSecretChange={(secret) => saveAgentToken(secret ?? "")}
+                  size="sm"
+                />
+                {agentTokenConfigured ? (
+                  <Button size="xs" variant="outline" onClick={() => saveAgentToken("")}>
+                    {gt("Clear")}
+                  </Button>
+                ) : null}
+              </div>
+            }
+          />
+          {cabinet.mcpTransport === "stdio" ? (
+            <SettingsRow
+              serverScoped
+              {...searchableSetting("cabinet-cli-command")}
+              settingKeys={["cabinet"]}
+              description={<T>The Cabinet command agents start for MCP over stdio.</T>}
+              control={
+                <DraftInput
+                  className="w-full sm:w-72"
+                  size="sm"
+                  font="mono"
+                  value={cabinet.cliCommand}
+                  onCommit={(next) => updateSettings({ cabinet: { cliCommand: next.trim() } })}
+                  placeholder="cabinet"
+                  spellCheck={false}
+                  aria-label={gt("Cabinet CLI command")}
+                />
+              }
+            />
+          ) : null}
+          <SettingsRow
+            title={gt("Test connection")}
+            description={
+              testResult === null ? (
+                <T>Tries the URL and token above, even before Cabinet is turned on.</T>
+              ) : "error" in testResult ? (
+                <span role="alert" className="text-destructive">
+                  {testResult.error}
+                </span>
+              ) : (
+                <span role="status">
+                  <CabinetTestSummary status={testResult.status} />
+                </span>
+              )
+            }
+            control={
+              <Button
+                size="xs"
+                variant="outline"
+                aria-busy={testing}
+                disabled={testing || !canWrite || !tokenValid}
+                onClick={() => void runTest()}
+              >
+                {/* Keeps the label's width while testing, so the row never reflows. */}
+                <span className="relative">
+                  <span className={testing ? "invisible" : undefined}>{gt("Test connection")}</span>
+                  {testing ? (
+                    <span className="absolute inset-0 flex items-center justify-center">
+                      <Spinner />
+                    </span>
+                  ) : null}
+                </span>
+              </Button>
+            }
+          />
+        </AdvancedSettings>
       </SettingsSection>
     </SettingsPageContainer>
   );

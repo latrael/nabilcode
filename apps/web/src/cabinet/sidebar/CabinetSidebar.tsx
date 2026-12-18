@@ -22,7 +22,8 @@ import { useGT } from "gt-react";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
 
-import { canShareWithGuestAtom } from "~/components/chat/guestShareAvailability";
+import { usePowerFeatures } from "~/powerFeatures";
+import { useCanShareWithGuest } from "~/components/chat/guestShareAvailability";
 import { SidebarChromeFooter, SidebarChromeHeader } from "~/components/sidebar/SidebarChrome";
 import { SidebarFolderDrop } from "~/components/sidebar/SidebarFolderDrop";
 import { useActiveRowReveal, type SidebarRouteReveal } from "~/components/sidebar/routeReveal";
@@ -115,14 +116,15 @@ function ThreadMenuLauncher(props: {
   onStartRename: (threadRef: ScopedThreadRef) => void;
 }) {
   const { request } = props;
-  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(request.threadRef.environmentId));
+  const canShareWithGuest = useCanShareWithGuest(request.threadRef.environmentId);
   // Only a thread of the board's own project, and not the one the board's primary card shows.
   const board = useActiveProjectRef();
   const shell = useQuietThreadShell(request.threadRef);
   const threadKey = scopedThreadKey(request.threadRef);
   const primaryThreadKey = board === null ? null : scopedThreadKey(board.threadRef);
   // Chats from other projects open as cards too; the card shows which project it belongs to.
-  const canOpenInCard = board !== null && shell !== null && threadKey !== primaryThreadKey;
+  const canOpenInCard =
+    usePowerFeatures() && board !== null && shell !== null && threadKey !== primaryThreadKey;
   const { openMenu } = useThreadActionMenu({
     threadRef: request.threadRef,
     projectCwd: request.projectCwd,

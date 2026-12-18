@@ -32,8 +32,7 @@ import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
-import { canShareWithGuestAtom } from "./guestShareAvailability";
-import { useAtomValue } from "@effect/atom-react";
+import { useCanShareWithGuest } from "./guestShareAvailability";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
@@ -47,6 +46,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { ThreadHeaderChips } from "../../cabinet/board/cards/ThreadHeaderChips";
+import { usePowerFeatures } from "~/powerFeatures";
 import { TeamStrip } from "./TeamStrip";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { settleSuggestionLabel } from "./settleSuggestion.logic";
@@ -108,7 +108,8 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
-  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
+  const showPowerFeatures = usePowerFeatures();
+  const canShareWithGuest = useCanShareWithGuest(activeThreadEnvironmentId);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -545,11 +546,13 @@ export const ChatHeader = memo(function ChatHeader({
           </TooltipPopup>
         </Tooltip>
       ) : null}
-      {isServerThread ? (
+      {isServerThread && showPowerFeatures ? (
         <TeamStrip environmentId={activeThreadEnvironmentId} threadId={activeThreadId} />
       ) : null}
       {isServerThread ? <ThreadHeaderChips threadRef={activeThreadRef} /> : null}
-      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread && showPowerFeatures ? (
+        <GuestShareIndicator threadRef={activeThreadRef} />
+      ) : null}
     </div>
   );
 });

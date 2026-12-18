@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+import { ARTIFACT_INSTRUCTIONS, buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
   it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {
@@ -51,5 +51,16 @@ describe("buildRuntimeInstructions", () => {
       "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
     );
     assert.include(instructions, "call unwatch_pull_request");
+  });
+
+  it("tells every harness where to put documents, within Codex's per-value byte cap", () => {
+    for (const pullRequestLinking of [true, false]) {
+      const instructions = buildRuntimeInstructions({ harness: "Codex", pullRequestLinking });
+      assert.include(instructions, "<artifacts>");
+      assert.isBelow(Buffer.byteLength(instructions), 4_000);
+    }
+    assert.isBelow(Buffer.byteLength(ARTIFACT_INSTRUCTIONS), 1_000);
+    assert.include(ARTIFACT_INSTRUCTIONS, "<project>/artifacts/");
+    assert.include(ARTIFACT_INSTRUCTIONS, "never markdown renamed");
   });
 });

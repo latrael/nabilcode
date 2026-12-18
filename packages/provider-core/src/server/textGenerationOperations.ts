@@ -8,7 +8,6 @@ import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
-  buildCabinetMemoryExtractionPrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
@@ -195,36 +194,6 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     });
   });
 
-  const extractCabinetMemories: ProviderTextGeneration["extractCabinetMemories"] = Effect.fn(
-    `${name}.extractCabinetMemories`,
-  )(function* (input) {
-    const generated = yield* run({
-      operation: "extractCabinetMemories",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      ...buildCabinetMemoryExtractionPrompt({
-        userMessage: input.userMessage,
-        assistantMessage: input.assistantMessage,
-        projectTitle: input.projectTitle,
-        existingTitles: input.existingTitles,
-      }),
-    });
-    return {
-      proposals: generated.proposals
-        .map((proposal) => ({
-          title: proposal.title.trim().slice(0, 120),
-          fact: proposal.fact.trim().slice(0, 1_000),
-          tags: proposal.tags
-            .map((tag) => tag.trim().toLowerCase())
-            .filter((tag) => tag.length > 0)
-            .slice(0, 6),
-          scope: proposal.scope,
-        }))
-        .filter((proposal) => proposal.title.length > 0 && proposal.fact.length >= 10)
-        .slice(0, 3),
-    };
-  });
-
   return {
     generateCommitMessage,
     generatePrContent,
@@ -232,6 +201,5 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    extractCabinetMemories,
   } satisfies ProviderTextGeneration;
 }

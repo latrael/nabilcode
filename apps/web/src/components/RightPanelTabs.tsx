@@ -104,6 +104,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { APP_BASE_NAME } from "~/branding";
+import { usePowerFeatures } from "../powerFeatures";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -306,6 +307,19 @@ function SurfaceMenuItem(props: {
   return <DisabledReasonTooltip reason={props.disabledReason} trigger={item} />;
 }
 
+const POWER_SURFACE_LABELS: ReadonlySet<string> = new Set([
+  "Pull request",
+  "Linked pull requests",
+  "Side chat",
+]);
+
+function usePowerSurfaceFilter<T extends { readonly label: string }>(actions: readonly T[]) {
+  const showPowerFeatures = usePowerFeatures();
+  return showPowerFeatures
+    ? actions
+    : actions.filter((action) => !POWER_SURFACE_LABELS.has(action.label));
+}
+
 function RightPanelEmptyState(props: {
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -328,7 +342,7 @@ function RightPanelEmptyState(props: {
 }) {
   const [highlight, setHighlight] = useState(-1);
 
-  const actions = [
+  const allActions = [
     {
       label: "Browser",
       icon: Globe2,
@@ -391,6 +405,7 @@ function RightPanelEmptyState(props: {
         ]
       : []),
   ] as const;
+  const actions = usePowerSurfaceFilter(allActions);
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -1014,7 +1029,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
+  const allAddSurfaceActions = [
     {
       label: "Browser",
       icon: Globe2,
@@ -1076,6 +1091,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+  const addSurfaceActions = usePowerSurfaceFilter(allAddSurfaceActions);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);

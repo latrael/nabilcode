@@ -319,7 +319,6 @@ function createTextGeneration(
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
-    extractCabinetMemories: () => Effect.succeed({ proposals: [] }),
     ...overrides,
   };
 
@@ -371,7 +370,6 @@ function createTextGeneration(
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
-    extractCabinetMemories: (input) => implementation.extractCabinetMemories(input),
   };
 }
 

@@ -36,6 +36,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { usePowerFeatures } from "../../powerFeatures";
 
 /** Phone-only: the sidebar sheet's close trigger. The brand, history and badge live in the top bar. */
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -183,7 +184,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
+  const showPowerFeatures = usePowerFeatures();
+  const pullRequestsSupported = usePullRequestsSupported() && showPowerFeatures;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -236,11 +238,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label="Usage"
-            onClick={handleUsageClick}
-          />
+          {showPowerFeatures ? (
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon />}
+              label="Usage"
+              onClick={handleUsageClick}
+            />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />
