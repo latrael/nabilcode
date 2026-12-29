@@ -1,5 +1,7 @@
 import type { RunId, TurnItemId } from "@t3tools/contracts";
 
+import { isInsideFolder, type MovedFolder, remapMovedPath } from "../../lib/movedFolderPaths";
+
 const ARTIFACT_TYPE_BY_EXTENSION = {
   html: "html",
   htm: "html",
@@ -66,6 +68,10 @@ export interface ArtifactContext {
   readonly cwd: string | null;
   /** A thread without a project, whose folder only holds what the chat made. */
   readonly isChat: boolean;
+  /** The thread's folder became its project's; recorded paths still name the old one. */
+  readonly movedFolder?: MovedFolder | null;
+  /** The folder the thread worked in as a chat, before it moved to its project. */
+  readonly chatFolder?: string | null;
 }
 
 interface FileChangeRecord {
@@ -139,7 +145,10 @@ export function artifactsFromFileChanges(
 ): ReadonlyArray<Artifact> {
   const byPath = new Map<string, Artifact>();
   for (const file of files) {
-    const path = resolveArtifactPath(file.path, context.cwd);
+    const path = resolveArtifactPath(
+      context.movedFolder ? remapMovedPath(file.path, context.movedFolder) : file.path,
+      context.cwd,
+    );
     if (file.operation === "delete") {
       byPath.delete(path);
       continue;
@@ -154,9 +163,12 @@ export function artifactsFromFileChanges(
       previous !== undefined && CHANGE_RANK[previous.change] >= CHANGE_RANK[change]
         ? previous.change
         : change;
+    const madeInChat =
+      context.isChat ||
+      (context.chatFolder != null && isInsideFolder(file.path, context.chatFolder));
     if (
       type === "md" &&
-      !context.isChat &&
+      !madeInChat &&
       merged !== "created" &&
       !segments.slice(0, -1).includes("artifacts")
     ) {

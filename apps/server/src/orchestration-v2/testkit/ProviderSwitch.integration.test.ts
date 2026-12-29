@@ -108,6 +108,7 @@ function makeTestAdapter(input: {
   readonly nativeThreadGeneration?: Ref.Ref<number>;
   readonly failResume?: boolean;
   readonly failResumeOnce?: Ref.Ref<boolean>;
+  readonly resumeKeepsFolder?: boolean;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
@@ -166,6 +167,9 @@ function makeTestAdapter(input: {
           providerSessionId: sessionInput.providerSessionId,
           providerSession,
           events: Stream.fromPubSub(events),
+          ...(input.resumeKeepsFolder === undefined
+            ? {}
+            : { resumeKeepsFolder: input.resumeKeepsFolder }),
           ...(input.backgroundTasksEndWithProcess === undefined
             ? {}
             : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
@@ -1369,7 +1373,7 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.live.each(["native", "legacy"] as const)(
+  it.live.each(["native", "legacy", "moved"] as const)(
     "starts a replacement native thread as new after the resume fallback with %s attempts",
     (attempts) =>
       Effect.gen(function* () {
@@ -1386,6 +1390,7 @@ describe("orchestration v2 provider switching", () => {
             responseByRunOrdinal: {},
             capturedTurns,
             failResumeOnce,
+            resumeKeepsFolder: attempts === "moved",
             nativeThreadGeneration: generation,
           }),
         ]);
@@ -1462,7 +1467,30 @@ describe("orchestration v2 provider switching", () => {
               ),
             });
           }
-          yield* Ref.set(failResumeOnce, true);
+          if (attempts === "moved") {
+            // This harness stores no projects, so record the move itself.
+            const { thread } = yield* orchestrator.getThreadProjection(threadId);
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("resume-fallback-move"),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  occurredAt: thread.updatedAt,
+                  payload: {
+                    ...thread,
+                    movedFrom: {
+                      projectId,
+                      folder: "/folder/before/the/move",
+                      folderMoved: true,
+                      afterRunOrdinal: 1,
+                    },
+                  },
+                },
+              ],
+            });
+          }
+          yield* Ref.set(failResumeOnce, attempts !== "moved");
           yield* runToCompletion(2);
           yield* runToCompletion(3);
 

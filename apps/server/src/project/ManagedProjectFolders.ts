@@ -170,12 +170,15 @@ export class ManagedProjectFolders extends Context.Service<
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** A thread's own folder, in the current General folder or in one used before it. */
+    readonly isScratchFolder: (folder: string) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
       readonly projectId: ProjectId;
       readonly threadId: ThreadId;
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
+    readonly initializeGit: (folder: string) => Effect.Effect<void, GitCommandError>;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: { readonly name: string }) => Effect.Effect<
       {
@@ -521,6 +524,31 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const isScratchFolder: ManagedProjectFolders["Service"]["isScratchFolder"] = Effect.fn(
+    "ManagedProjectFolders.isScratchFolder",
+  )(function* (folder) {
+    const current = yield* scratchRoot;
+    if (Option.isNone(current)) return false;
+    const realPath = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    const parent = yield* realPath(path.dirname(folder));
+    const roots = [
+      current.value,
+      ...previousScratchFolderRoots(
+        yield* settingsNow,
+        current.value,
+        defaultRoots,
+        config.baseDir,
+        path,
+        home,
+      ),
+    ];
+    for (const root of roots) {
+      if ((yield* realPath(root)) === parent) return true;
+    }
+    return false;
+  });
+
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(
     "ManagedProjectFolders.folderForThread",
   )(function* (input) {
@@ -582,10 +610,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const scaffoldRepository = Effect.fn("ManagedProjectFolders.scaffoldRepository")(function* (
-    cwd: string,
-    name: string,
-  ) {
+  const initializeGit = Effect.fn("ManagedProjectFolders.initializeGit")(function* (cwd: string) {
     const branch =
       (yield* git
         .readConfigValue(cwd, "init.defaultBranch")
@@ -596,6 +621,13 @@ const make = Effect.gen(function* () {
       args: ["init", `--initial-branch=${branch}`],
       timeoutMs: 10_000,
     });
+  });
+
+  const scaffoldRepository = Effect.fn("ManagedProjectFolders.scaffoldRepository")(function* (
+    cwd: string,
+    name: string,
+  ) {
+    yield* initializeGit(cwd);
     yield* fileSystem.writeFileString(path.join(cwd, "README.md"), namedProjectReadme(name));
     yield* fileSystem.makeDirectory(path.join(cwd, "assets"));
     yield* fileSystem.writeFileString(
@@ -693,8 +725,10 @@ const make = Effect.gen(function* () {
     scratchRoot,
     ensureScratchProject,
     isScratchProject,
+    isScratchFolder,
     folderForThread,
     namedProjectsRoot,
+    initializeGit,
     createNamedProject,
   });
 });

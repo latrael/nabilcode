@@ -761,6 +761,7 @@ const make = Effect.gen(function* () {
   const assertDispatchTargetEnabled = (command: OrchestrationV2ServerCommand) => {
     switch (command.type) {
       case "thread.metadata.update":
+      case "thread.project.move":
         return command.continuation === undefined
           ? Effect.void
           : orchestrator.getThreadRecords(command.threadId, []).pipe(
@@ -819,7 +820,7 @@ const make = Effect.gen(function* () {
       Effect.andThen(orchestrator.dispatch(command)),
     );
 
-  const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
+  const getLiveThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,
     fields,
     filter,
@@ -835,8 +836,23 @@ const make = Effect.gen(function* () {
           }),
       ),
       Effect.filterOrFail(
-        (projection) =>
-          projection.thread.projectId === input.projectId && projection.thread.deletedAt === null,
+        (projection) => projection.thread.deletedAt === null,
+        (_projection) =>
+          new ThreadManagementThreadNotFoundError({
+            projectId: input.projectId,
+            threadId: input.threadId,
+          }),
+      ),
+    );
+
+  const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
+    input,
+    fields,
+    filter,
+  ) =>
+    getLiveThreadRecords(input, fields, filter).pipe(
+      Effect.filterOrFail(
+        (projection) => projection.thread.projectId === input.projectId,
         (_projection) =>
           new ThreadManagementThreadNotFoundError({
             projectId: input.projectId,
@@ -1008,6 +1024,7 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
+    // Only this read checks the project: the thread can move to another one during the wait.
     const target = yield* getProjectThreadRecords(input, ["runs"]);
     const selectedRun =
       input.runId === undefined
@@ -1040,7 +1057,7 @@ const make = Effect.gen(function* () {
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.gen(function* () {
-      const records = yield* getProjectThreadRecords(
+      const records = yield* getLiveThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
@@ -1115,7 +1132,7 @@ const make = Effect.gen(function* () {
         : Stream.empty,
     ).pipe(
       Stream.mapEffect(() =>
-        getProjectThreadRecords(input, ["runs"]).pipe(
+        getLiveThreadRecords(input, ["runs"]).pipe(
           Effect.flatMap((current) => evaluate(current.runs)),
         ),
       ),
@@ -1128,7 +1145,7 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* evaluate((yield* getProjectThreadRecords(input, ["runs"])).runs));
+    return settledResult(yield* evaluate((yield* getLiveThreadRecords(input, ["runs"])).runs));
   });
 
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(

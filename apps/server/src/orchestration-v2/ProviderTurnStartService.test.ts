@@ -2407,6 +2407,41 @@ effectIt.effect.each([
   }),
 );
 
+effectIt.effect("tells the agent about a move on the first turn after it, and not again", () =>
+  Effect.gen(function* () {
+    // The harness already holds a delivered first run, so the move is after it or before it.
+    const turnAfterMove = (afterRunOrdinal: number) => {
+      const harness = makeLocalCommandHarness({
+        text: "@claude summarize",
+        sideChat: { contextRun: "delivered" },
+      });
+      const current = harness.projection();
+      harness.setProjection({
+        ...current,
+        thread: {
+          ...current.thread,
+          movedFrom: {
+            projectId: ProjectId.make("general"),
+            folder: "/general/old",
+            folderMoved: false,
+            afterRunOrdinal,
+          },
+        },
+      });
+      return harness;
+    };
+    const first = turnAfterMove(1);
+    yield* first.start;
+    const sent = first.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent).toContain("/general/old");
+    expect(sent.endsWith("@claude summarize")).toBe(true);
+
+    const second = turnAfterMove(0);
+    yield* second.start;
+    expect(second.startTurn.mock.calls[0]?.[0].message.text).toBe("@claude summarize");
+  }),
+);
+
 effectIt.effect.each([
   { nativeForkFrom: "idle", forks: true, transferStatus: "consumed", handoffIds: [] },
   {

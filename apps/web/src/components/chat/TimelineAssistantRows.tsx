@@ -110,6 +110,7 @@ export function AssistantTimelineRow({
             text={messageText}
             renderInsights
             cwd={ctx.markdownCwd}
+            movedFolder={ctx.movedFolder}
             agentDirectories={() =>
               ctx.threadRef && row.projectedItem
                 ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
@@ -232,6 +233,7 @@ export function SentMessageTimelineRow({
           <ChatMarkdown
             text={row.text}
             cwd={ctx.markdownCwd}
+            movedFolder={ctx.movedFolder}
             threadRef={ctx.threadRef ?? undefined}
             lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
             skills={ctx.skills}

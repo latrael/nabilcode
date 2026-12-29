@@ -39,6 +39,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../../../terminal/Manager.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadProjectMove from "../../../project/ThreadProjectMove.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
@@ -46,6 +47,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -1015,4 +1017,92 @@ it.effect("an update the project refuses tells the agent why", () =>
 
     expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request", message: detail });
   }),
+);
+
+it.effect(
+  "moving a thread to a project passes the agent's choice on and says why it was refused",
+  () =>
+    Effect.gen(function* () {
+      const moves: Array<unknown> = [];
+      const threadId = ThreadId.make("thread:move-caller");
+      const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+      const dependencies = Layer.merge(
+        harness.dependencies,
+        Layer.mergeAll(
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("environment"),
+            requestNamespace: "provider:move",
+            thread: {
+              threadId,
+              providerSessionId: "provider:move",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration" as const]),
+            issuedAt: 0,
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+          }),
+          Layer.mock(ThreadProjectMove.ThreadProjectMove)({
+            toNewProject: (input) =>
+              Effect.sync(() => {
+                moves.push(input);
+                return { projectId: harness.projectId };
+              }),
+            toExistingProject: () =>
+              Effect.fail(
+                new ThreadProjectMove.ThreadProjectMoveError({
+                  reason: '"Side task" is still working. Finish or stop it first.',
+                }),
+              ),
+          }),
+        ),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const move = (input: Parameters<typeof toolkit.handle<"t3_thread_move_to_project">>[1]) =>
+        toolkit.handle("t3_thread_move_to_project", input).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(dependencies),
+          Effect.map((results) => results.at(-1)?.result),
+        );
+      const newProject = { title: "Notes" };
+      const continuationPrompt = "Carry on";
+
+      for (const input of [
+        { continuationPrompt },
+        { newProject, projectId: harness.projectId, continuationPrompt },
+      ]) {
+        expect(yield* move(input)).toMatchObject({
+          code: "invalid_request",
+          message: "Pass either newProject or projectId.",
+        });
+      }
+      expect(moves).toEqual([]);
+
+      expect(yield* move({ newProject, continuationPrompt })).toMatchObject({
+        projectId: harness.projectId,
+      });
+      expect(moves).toMatchObject([
+        {
+          threadId,
+          title: "Notes",
+          workspaceRoot: null,
+          initializeGit: true,
+          continuation: { text: "Carry on" },
+        },
+      ]);
+
+      expect(yield* move({ projectId: harness.projectId, continuationPrompt })).toMatchObject({
+        code: "orchestration_error",
+        message: '"Side task" is still working. Finish or stop it first.',
+      });
+    }),
 );

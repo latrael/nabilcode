@@ -145,6 +145,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { formatChatDay } from "../../timestampFormat";
 import { usePowerFeatures } from "~/powerFeatures";
+import type { MovedFolder } from "~/lib/movedFolderPaths";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -304,6 +305,7 @@ interface MessagesTimelineProps {
   onFileDownload?: (attachment: ChatFileAttachment) => void;
   activeThreadEnvironmentId: EnvironmentId;
   markdownCwd: string | undefined;
+  movedFolder?: MovedFolder | null | undefined;
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
@@ -405,6 +407,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onFileDownload = NOOP_OPEN_ATTACHMENT,
   activeThreadEnvironmentId,
   markdownCwd,
+  movedFolder,
   resolvedTheme,
   timestampFormat,
   workspaceRoot,
@@ -1132,6 +1135,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     routeThreadKey,
     threadRef: citationThreadRef,
     markdownCwd,
+    movedFolder,
     resolvedTheme,
     workspaceRoot,
     skills,

@@ -113,6 +113,21 @@ describe("artifactsFromFileChanges", () => {
       expected: [["/tmp/r/page.html", "created"]],
     },
     {
+      name: "maps paths from a folder that moved to its project",
+      files: [{ path: "/data/scratch/abc/report.pdf", operation: undefined }],
+      context: { ...REPO, movedFolder: { from: "/data/scratch/abc", to: "/Users/me/Code/app" } },
+      expected: [["/Users/me/Code/app/report.pdf", "saved"]],
+    },
+    {
+      name: "keeps Markdown the thread wrote as a chat after it joins a project",
+      files: [
+        { path: "/data/scratch/abc/plan.md", operation: undefined },
+        { path: "/repo/app/README.md", operation: undefined },
+      ],
+      context: { ...REPO, chatFolder: "/data/scratch/abc" },
+      expected: [["/data/scratch/abc/plan.md", "saved"]],
+    },
+    {
       name: "a file made then deleted in the run drops out",
       files: [
         { path: "/tmp/r/draft.pdf", operation: "add" },

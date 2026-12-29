@@ -188,6 +188,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsEnsureScratch]: "orchestration",
   [WS_METHODS.projectsCreateNew]: "orchestration",
   [WS_METHODS.projectsCreateFromThread]: "orchestration",
+  [WS_METHODS.projectsMoveThread]: "orchestration",
+  [WS_METHODS.projectsUndoMoveThread]: "orchestration",
   [WS_METHODS.teamCreateThread]: "orchestration",
   [WS_METHODS.autonomySubscribe]: "autonomy",
   [WS_METHODS.autonomyRespond]: "autonomy",

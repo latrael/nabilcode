@@ -30,11 +30,12 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../../../terminal/Manager.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadProjectMove from "../../../project/ThreadProjectMove.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -185,6 +186,36 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const ThreadMoveToProjectTool = Tool.make("t3_thread_move_to_project", {
+  ...shared,
+  description:
+    'Move THIS "No project" thread into a project when the user asks. Pass `newProject` (this thread\'s folder moves and becomes a project with git) or `projectId` from `t3_project_list` (the thread works there; its files stay until you move them). Call it before other work and last in your turn: it ends the turn, and `continuationPrompt` starts the next one there.',
+  parameters: Schema.Struct({
+    newProject: Schema.optional(
+      Schema.Struct({
+        title: TrimmedNonEmptyString,
+        workspaceRoot: Schema.optional(
+          TrimmedNonEmptyString.annotate({
+            description:
+              "Only if the user named a place. Full path, not existing yet. Default: beside their other projects.",
+          }),
+        ),
+      }),
+    ),
+    projectId: Schema.optional(ProjectId),
+    continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
+      description: "What is left to do there, and to tell the user where the project is.",
+    }),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    gitError: Schema.optional(Schema.String),
+  }),
+  dependencies: [...shared.dependencies, ThreadProjectMove.ThreadProjectMove],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ProjectListTool,
@@ -193,4 +224,5 @@ export const ProjectToolkit = Toolkit.make(
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
+  ThreadMoveToProjectTool,
 );

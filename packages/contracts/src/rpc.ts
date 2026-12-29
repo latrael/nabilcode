@@ -251,6 +251,9 @@ import {
   ProjectCreateNewResult,
   ProjectCreateFromThreadInput,
   ProjectCreateFromThreadResult,
+  ProjectMoveThreadInput,
+  ProjectMoveThreadResult,
+  ProjectUndoMoveThreadInput,
   ProjectEnsureScratchResult,
   ProjectListEntriesError,
   ProjectListEntriesInput,
@@ -453,6 +456,8 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  projectsMoveThread: "projects.moveThread",
+  projectsUndoMoveThread: "projects.undoMoveThread",
 
   teamCreateThread: "team.createThread",
   teamLedger: "team.ledger",
@@ -1658,6 +1663,18 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsMoveThreadRpc = Rpc.make(WS_METHODS.projectsMoveThread, {
+  payload: ProjectMoveThreadInput,
+  success: ProjectMoveThreadResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsUndoMoveThreadRpc = Rpc.make(WS_METHODS.projectsUndoMoveThread, {
+  payload: ProjectUndoMoveThreadInput,
+  success: ProjectMoveThreadResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -2450,6 +2467,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamLedgerRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
+  WsProjectsMoveThreadRpc,
+  WsProjectsUndoMoveThreadRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

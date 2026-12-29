@@ -420,6 +420,11 @@ it.effect("moves the No project to a new General folder, leaving its threads' fo
         }),
       );
       assert.equal(path.dirname(after), general);
+      // A thread's own folder, in the current root or one used before it, and nothing else.
+      assert.isTrue(yield* scratch.isScratchFolder(after));
+      assert.isTrue(yield* scratch.isScratchFolder(before));
+      assert.isFalse(yield* scratch.isScratchFolder(path.join(before, "inner")));
+      assert.isFalse(yield* scratch.isScratchFolder(path.join(baseDir, "elsewhere", "project")));
 
       yield* settings.updateSettings({ scratchDirectory: "" });
       assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
