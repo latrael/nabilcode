@@ -1,6 +1,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
+import { openMoveThreadToProject } from "../components/moveThreadToProjectDialogState";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -48,7 +49,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
-import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { canMoveThreadToProject, useThreadActions } from "./useThreadActions";
 
 type ThreadActionMenuItemId = ThreadActionMenuId | "clean-out";
 
@@ -91,7 +92,6 @@ export function useThreadActionMenu(input: {
     archiveThread,
     deleteThread,
     markThreadUnread,
-    turnThreadIntoProject,
   } = useThreadActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -156,7 +156,7 @@ export function useThreadActionMenu(input: {
         supports,
         snoozePresets,
         canShareWithGuest,
-        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        canMoveToProject: canMoveThreadToProject(threadRef),
       });
       const cleanOutItem: ContextMenuItem<ThreadActionMenuItemId> = {
         id: "clean-out",
@@ -293,19 +293,9 @@ export function useThreadActionMenu(input: {
         case "share-guest":
           openGuestShareDialog(threadRef);
           return;
-        case "turn-into-project": {
-          const result = await turnThreadIntoProject(threadRef);
-          if (result._tag === "Success") {
-            toastManager.add({
-              type: "success",
-              title: "Project created",
-              description: thread.title,
-            });
-          } else if (!isAtomCommandInterrupted(result)) {
-            failureToast("Could not turn thread into a project", squashAtomCommandFailure(result));
-          }
+        case "move-to-project":
+          openMoveThreadToProject(threadRef);
           return;
-        }
         case "copy-path": {
           const workspacePath = thread.worktreePath ?? projectCwd;
           if (!workspacePath) {

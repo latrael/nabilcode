@@ -505,6 +505,8 @@ export interface AcpAdapterV2Flavor {
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
+  /** The agent ignores a new `cwd` when it loads a session, so a moved thread needs a fresh one. */
+  readonly resumeKeepsFolder?: boolean;
   readonly watchNativeSubagents?: (input: {
     readonly sessionId: string;
     readonly publish: (event: AcpNativeSubagentEvent) => Effect.Effect<void>;
@@ -9394,6 +9396,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           providerSessionId: input.providerSessionId,
           providerSession,
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.resumeKeepsFolder === undefined
+            ? {}
+            : { resumeKeepsFolder: flavor.resumeKeepsFolder }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}

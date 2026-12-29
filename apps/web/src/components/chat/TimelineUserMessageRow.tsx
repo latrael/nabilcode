@@ -1372,6 +1372,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     <ChatMarkdown
       text={props.text}
       cwd={props.markdownCwd}
+      movedFolder={ctx.movedFolder}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
       className="text-message-foreground user-message-markdown"

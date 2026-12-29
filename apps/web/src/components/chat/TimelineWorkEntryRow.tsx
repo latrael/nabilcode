@@ -134,6 +134,7 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
           className="text-foreground"
           text={entry.detail ?? ""}
           cwd={ctx.markdownCwd}
+          movedFolder={ctx.movedFolder}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}
           isStreaming={isStreaming(entry)}

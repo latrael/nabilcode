@@ -74,6 +74,7 @@ import {
   pendingRestartCancelledBackgroundWork,
   restartCancelledBackgroundWorkNote,
 } from "./RestartBackgroundNote.ts";
+import { conversationPredatesMove, threadMovedNote } from "./ThreadMovedNote.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -899,25 +900,41 @@ export const layer: Layer.Layer<
         projection.providerTurns,
         projection.attempts,
       );
+      // Compactions and native goals go to the agent verbatim, without notes.
+      const commandMessageIds = new Set(
+        projection.messages
+          .filter(
+            (candidate) =>
+              isCompactionCommandMessage(candidate) ||
+              (goalDriver && parseGoalCommand(candidate) !== null),
+          )
+          .map((candidate) => candidate.id),
+      );
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
         providerTurns: projection.providerTurns,
-        compactionMessageIds: new Set(
-          projection.messages
-            .filter(
-              (candidate) =>
-                isCompactionCommandMessage(candidate) ||
-                (goalDriver && parseGoalCommand(candidate) !== null),
-            )
-            .map((candidate) => candidate.id),
-        ),
+        compactionMessageIds: commandMessageIds,
         run,
         attempts: projection.attempts,
       });
-      const restartNote =
+      const movedNote =
+        goalCommand || isCompactionCommandMessage(providerMessage)
+          ? ""
+          : threadMovedNote({
+              movedFrom: projection.thread.movedFrom,
+              cwd: resolvedRuntimePolicy.cwd,
+              run,
+              runs: projection.runs,
+              commandMessageIds,
+            });
+      const runNotes = [
+        movedNote,
         restartCancelledWork.length === 0
           ? ""
-          : restartCancelledBackgroundWorkNote(restartCancelledWork);
+          : restartCancelledBackgroundWorkNote(restartCancelledWork),
+      ]
+        .filter((note) => note !== "")
+        .join("\n\n");
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -1063,7 +1080,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: runNotes === "" ? userText : `${runNotes}\n\n${userText}`,
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -1398,15 +1415,25 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status === "pending",
         );
+        const resumesInOldFolder =
+          session.resumeKeepsFolder === true &&
+          conversationPredatesMove({
+            movedFrom: projection.thread.movedFrom,
+            nativeThreadId: providerThread.nativeThreadRef.nativeId,
+            runs: projection.runs,
+            attempts: projection.attempts,
+          });
         const resumed = yield* Effect.result(
-          uncertainDelivery
+          uncertainDelivery || resumesInOldFolder
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
                   threadId: projection.thread.id,
                   providerThreadId: providerThread.id,
                   runId,
-                  cause: "Uncertain native history injection",
+                  cause: uncertainDelivery
+                    ? "Uncertain native history injection"
+                    : "The conversation would resume in its old folder",
                 }),
               )
             : session.resumeThread({
@@ -1486,9 +1513,11 @@ export const layer: Layer.Layer<
           runId,
           reason: uncertainDelivery
             ? "uncertain_history_delivery"
-            : resumed._tag === "Success"
-              ? "handoff_budget_exhausted"
-              : "resume_failed",
+            : resumesInOldFolder
+              ? "folder_changed"
+              : resumed._tag === "Success"
+                ? "handoff_budget_exhausted"
+                : "resume_failed",
           errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
         });
         const replacement = yield* loadFromProvider(
@@ -1815,7 +1844,7 @@ export const layer: Layer.Layer<
             sideChatHandoff === undefined || compact || goalCommand
               ? ""
               : sideChatHandoff.summaryText;
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, runNotes]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -1893,7 +1922,7 @@ export const layer: Layer.Layer<
         effectiveHandoffs.length === 0 &&
         retryHandoff.length === 0 &&
         sideChatHandoff === undefined &&
-        restartNote === "" &&
+        runNotes === "" &&
         !noteContinuation
           ? session
           : makeDeliverySession(session, startWithHandoffs);

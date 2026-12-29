@@ -85,6 +85,33 @@ export function newProjectFolderName(name: string): string {
   return WINDOWS_RESERVED_NAME.test(slug) ? `${slug}-project` : slug;
 }
 
+/** The folder name above a project root, in the separators the root already uses. */
+function parentDirectory(root: string): string | null {
+  const trimmed = root.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (cut <= 0) return null;
+  const parent = trimmed.slice(0, cut);
+  return /^[A-Za-z]:$/.test(parent) ? null : parent;
+}
+
+/** The parent folder most of these projects share; the first one seen wins a tie. */
+export function commonProjectParent(roots: ReadonlyArray<string>): string | null {
+  const counts = new Map<string, number>();
+  for (const root of roots) {
+    const parent = parentDirectory(root);
+    if (parent !== null) counts.set(parent, (counts.get(parent) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const [parent, count] of counts) {
+    if (count > bestCount) {
+      best = parent;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 const SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN = /^\/[A-Za-z]:[\\/]/;
 
 /** Browser URL parsers write `C:/foo` as `/C:/foo` for file URLs. */

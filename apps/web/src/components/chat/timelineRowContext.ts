@@ -1,4 +1,5 @@
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
+import type { MovedFolder } from "../../lib/movedFolderPaths";
 import type {
   ProviderApprovalDecision,
   ResponseContextRecord,
@@ -58,6 +59,8 @@ export interface TimelineRowSharedState {
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
   markdownCwd: string | undefined;
+  /** Set when the thread's folder moved; message text still names the old one. */
+  movedFolder?: MovedFolder | null | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;

@@ -55,6 +55,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsMoveThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsUndoMoveThread]: AuthOrchestrationOperateScope,
   // Saves the Team thread in settings, as configuring the team does.
   [WS_METHODS.teamCreateThread]: AuthSettingsWriteScope,
   // An approval can grant an action beyond the operator’s own capabilities.

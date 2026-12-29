@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  threadActionRequiresOperate,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -68,13 +72,25 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive and turning into a project while the thread is running", () => {
+  it("offers moving to a project only where the server supports it, and only with permission", () => {
+    expect(
+      buildThreadActionMenuItems(baseState).some((item) => item.id === "move-to-project"),
+    ).toBe(false);
+    const items = buildThreadActionMenuItems({ ...baseState, canMoveToProject: true });
+    expect(items.find((item) => item.id === "move-to-project")).toMatchObject({
+      label: "Move to project…",
+      disabled: false,
+    });
+    expect(threadActionRequiresOperate("move-to-project")).toBe(true);
+  });
+
+  it("disables archive and moving to a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
-      canTurnIntoProject: true,
+      canMoveToProject: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
-    expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "move-to-project")?.disabled).toBe(true);
   });
 });

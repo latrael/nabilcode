@@ -342,6 +342,9 @@ export function summarizeT3ToolCalls(
     case "project-delete":
       label = phrase("Deleted", "delete", quantity(countEntities(projectIds), "project"));
       break;
+    case "project-move":
+      label = phrase("Moved", "move", "the thread to a project");
+      break;
     case "project-clone":
       label = phrase(
         "Cloned",

@@ -459,6 +459,17 @@ const LenientThreadOpens = Schema.NullOr(OrchestrationV2ThreadOpens).pipe(
   Schema.catchDecoding(() => Effect.succeedSome(null)),
 );
 
+/** Where a thread worked before it moved to its project. */
+export const OrchestrationV2ThreadMovedFrom = Schema.Struct({
+  projectId: ProjectId,
+  folder: TrimmedNonEmptyString,
+  /** True: that folder became the project's root. False: it stayed, with the thread's files in it. */
+  folderMoved: Schema.Boolean,
+  /** The last run that worked there; the next one tells the agent about the move. */
+  afterRunOrdinal: NonNegativeInt,
+});
+export type OrchestrationV2ThreadMovedFrom = typeof OrchestrationV2ThreadMovedFrom.Type;
+
 const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   ...ThreadTitleRegenerationOutcome.fields,
   requestId: CommandId,
@@ -531,6 +542,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
   /** Highest run ordinal a clean-out removed; later runs number past it so run ids never repeat. */
   runOrdinalBase: Schema.optional(NonNegativeInt),
+  movedFrom: Schema.optional(Schema.NullOr(OrchestrationV2ThreadMovedFrom)),
   rollbackRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
@@ -2296,6 +2308,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
   itemCount: NonNegativeInt,
   visibleItemCount: NonNegativeInt,
+  movedFrom: OrchestrationV2AppThread.fields.movedFrom,
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   archivedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -3689,12 +3702,20 @@ const OrchestrationV2InternalCommand = Schema.Union([
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
-  /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
+  /** Moves a thread to another project. A new working folder ends its live session, like a worktree. */
   Schema.Struct({
-    type: Schema.Literal("thread.project.adopt-folder"),
+    type: Schema.Literal("thread.project.move"),
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    /** Null works in the project's root. */
+    worktreePath: OrchestrationV2AppThread.fields.worktreePath,
+    /** What `movedFrom` records about the old folder. An undo or a move in place records nothing. */
+    oldFolder: Schema.Literals(["moved", "stayed", "unrecorded"]),
+    /** The thread's own agent asked, so its running turn ends instead of blocking the move. */
+    endActiveTurn: Schema.optional(Schema.Boolean),
+    /** A message queued in the same commit, as for `thread.metadata.update`. */
+    continuation: Schema.optional(Schema.Struct({ messageId: MessageId, text: Schema.String })),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

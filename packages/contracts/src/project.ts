@@ -545,13 +545,32 @@ export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
+  /** Defaults to the thread's title. */
+  title: Schema.optionalKey(TrimmedNonEmptyString),
+  /** A new folder the thread's own one moves to. Absent: the project keeps the folder where it is. */
+  workspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  initializeGit: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
 
 export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
+  /** The project exists and the thread moved either way. */
+  gitError: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
+
+export const ProjectMoveThreadInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+});
+export type ProjectMoveThreadInput = typeof ProjectMoveThreadInput.Type;
+
+export const ProjectUndoMoveThreadInput = Schema.Struct({ threadId: ThreadId });
+export type ProjectUndoMoveThreadInput = typeof ProjectUndoMoveThreadInput.Type;
+
+export const ProjectMoveThreadResult = Schema.Struct({ projectId: ProjectId });
+export type ProjectMoveThreadResult = typeof ProjectMoveThreadResult.Type;
 
 export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileError>()(
   "ProjectWriteFileError",

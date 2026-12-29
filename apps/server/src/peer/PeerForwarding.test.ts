@@ -27,6 +27,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -249,9 +250,10 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
       Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
           Layer.mock(TerminalManager.TerminalManager)({}),
+          Layer.mock(ThreadProjectMove.ThreadProjectMove)({}),
         ),
       ),
       Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
@@ -294,6 +296,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
     ),
+    Layer.provide(Layer.mock(ThreadProjectMove.ThreadProjectMove)({})),
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
     Layer.provide(

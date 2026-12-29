@@ -20,6 +20,7 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as TerminalManager from "../../../terminal/Manager.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadProjectMove from "../../../project/ThreadProjectMove.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -473,6 +474,42 @@ export const layer = McpToolAccess.toLayer(
         }),
       // An existing destination is never adopted.
       { linkedCallers: "allowed" },
+    ),
+    t3_thread_move_to_project: McpToolAccess.actsAsCaller((input) =>
+      Effect.gen(function* () {
+        const { caller } = yield* readCaller();
+        if (caller === undefined) return yield* unavailable();
+        const { newProject, projectId, continuationPrompt } = input;
+        if ((newProject === undefined) === (projectId === undefined))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass either newProject or projectId.",
+          });
+        const moves = yield* ThreadProjectMove.ThreadProjectMove;
+        const continuation = {
+          messageId: MessageId.make(yield* newCommandId()),
+          text: continuationPrompt,
+        };
+        const moved: Effect.Effect<
+          { readonly projectId: ProjectId; readonly gitError?: string },
+          ThreadProjectMove.ThreadProjectMoveError
+        > =
+          projectId === undefined
+            ? moves.toNewProject({
+                threadId: caller.id,
+                title: newProject?.title,
+                workspaceRoot: newProject?.workspaceRoot ?? null,
+                initializeGit: true,
+                continuation,
+              })
+            : moves.toExistingProject({ threadId: caller.id, projectId, continuation });
+        return yield* moved.pipe(
+          Effect.mapError(
+            ({ reason }) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: reason }),
+          ),
+        );
+      }),
     ),
   })),
 );

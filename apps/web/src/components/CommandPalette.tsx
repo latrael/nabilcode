@@ -118,6 +118,8 @@ import { usePowerFeatures } from "../powerFeatures";
 import { useFollowFinishedTasks } from "../cabinet/dashboard/followFinishedTasks";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
+import { canMoveThreadToProject } from "../hooks/useThreadActions";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
@@ -267,6 +269,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { useCanShareWithGuest } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openMoveThreadToProject } from "./moveThreadToProjectDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
@@ -1586,6 +1589,26 @@ function OpenCommandPaletteDialog(props: {
         openGuestShareDialog(threadRef);
       },
     });
+  }
+
+  if (activeThread !== null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    if (
+      canMoveThreadToProject(threadRef) &&
+      readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      actionItems.push({
+        kind: "action",
+        value: "action:move-thread-to-project",
+        searchTerms: ["move", "project", "turn into project", "general", "folder", "new project"],
+        title: "Move thread to project",
+        disabled: !threadRuntimeCanArchive(activeThread.runtime),
+        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          openMoveThreadToProject(threadRef);
+        },
+      });
+    }
   }
 
   if (activeThread !== null) {

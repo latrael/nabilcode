@@ -16,6 +16,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   EventId,
+  GitCommandError,
   MessageId,
   NodeId,
   RuntimeRequestId,
@@ -87,7 +88,7 @@ import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -10564,31 +10565,85 @@ it.layer(layerTest)("snooze queued runs", (it) => {
   );
 });
 
-const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
-const layerScratchPromotionTest = ScratchThreadPromotion.layer.pipe(
-  Layer.provide(
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-      scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+// A thread whose id ends with this has its move refused, to see what a refusal partway leaves.
+const REFUSED_MOVE_SUFFIX = "-refused";
+
+const layerThreadMoveFolders = Layer.unwrap(
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
+    const scratchRoot = path.join(base, "general");
+    const earlierRoot = path.join(base, "general-earlier");
+    return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      scratchRoot: Effect.succeedSome(scratchRoot),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+      isScratchFolder: (folder) =>
+        Effect.succeed([scratchRoot, earlierRoot].includes(path.dirname(folder))),
+      // The folder name picks the outcome, so a test sets it up through its target path.
+      initializeGit: (folder) =>
+        folder.endsWith("git-fails")
+          ? Effect.fail(
+              new GitCommandError({
+                operation: "initializeGit",
+                command: "git init",
+                cwd: folder,
+                detail: "no git here",
+              }),
+            )
+          : fileSystem.makeDirectory(path.join(folder, ".git")).pipe(Effect.orDie),
       namedProjectsRoot: "/projects",
-    }),
-  ),
+    });
+  }),
+);
+const layerThreadMoveThreads = Layer.effect(ThreadManagementService.ThreadManagementService)(
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    return ThreadManagementService.ThreadManagementService.of({
+      ...threads,
+      dispatch: (command) =>
+        command.type === "thread.project.move" && command.threadId.endsWith(REFUSED_MOVE_SUFFIX)
+          ? Effect.fail(
+              new Orchestrator.OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "refused",
+              }),
+            )
+          : threads.dispatch(command),
+    });
+  }),
+);
+const layerThreadMoveTest = ThreadProjectMove.layer.pipe(
+  Layer.provide(layerThreadMoveThreads),
+  Layer.provideMerge(layerThreadMoveFolders),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
 );
 
-it.layer(layerScratchPromotionTest)("turning a No project thread into a project", (it) => {
-  const setup = Effect.fn(function* (name: string) {
+it.layer(layerThreadMoveTest)("moving a General thread to a project", (it) => {
+  const setup = Effect.fn(function* (name: string, options?: { readonly earlierFolder?: boolean }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const folder = `${SCRATCH_ROOT}/2026-01-01-${name}`;
+    const scratchRoot = Option.getOrThrow(
+      yield* (yield* ManagedProjectFolders.ManagedProjectFolders).scratchRoot,
+    );
+    const folder = path.join(
+      options?.earlierFolder === true ? `${scratchRoot}-earlier` : scratchRoot,
+      `2026-01-01-${name}`,
+    );
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(folder, "notes.txt"), name);
     if (Option.isNone(yield* projects.getById(SCRATCH_PROJECT_ID))) {
       yield* projects.create({
         commandId: CommandId.make("promotion-scratch-create"),
         projectId: SCRATCH_PROJECT_ID,
-        title: "No project",
-        workspaceRoot: SCRATCH_ROOT,
+        title: "General",
+        workspaceRoot: scratchRoot,
       });
     }
     const createThread = (suffix: string, worktreePath: string) =>
@@ -10608,31 +10663,15 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           worktreePath,
         })
         .pipe(Effect.as(ThreadId.make(`promotion-${name}-${suffix}`)));
-    return { folder, createThread };
-  });
-  const shellOf = (threadId: ThreadId) =>
-    Orchestrator.OrchestratorV2.pipe(
-      Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
-    );
-
-  it.effect("moves every thread in the folder and its bound tasks into one project", () =>
-    Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
-      const { folder, createThread } = yield* setup("moves");
-      const threadId = yield* createThread("main", folder);
-      const siblingId = yield* createThread("sibling", folder);
-      const otherId = yield* createThread("other", `${SCRATCH_ROOT}/2026-01-01-elsewhere`);
-      const { task } = yield* tasks.upsert({
-        id: ScheduledTaskId.make("promotion-moves-bound"),
+    const createTask = Effect.fn(function* (threadId: ThreadId) {
+      const { task } = yield* (yield* ScheduledTaskService.ScheduledTaskService).upsert({
+        id: ScheduledTaskId.make(`promotion-${name}-task`),
         title: "Bound",
         prompt: "Check in",
         enabled: true,
         schedule: { type: "interval", everyMs: 60_000 },
         projectId: SCRATCH_PROJECT_ID,
-        threadId: siblingId,
+        threadId,
         workspaceStrategy: { type: "root" },
         modelSelection,
         runtimeMode: "full-access",
@@ -10640,13 +10679,114 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         createdBy: "user",
         creationSource: "web",
       });
+      return task.id;
+    });
+    const taskProject = (taskId: ScheduledTaskId) =>
+      ScheduledTaskService.ScheduledTaskService.pipe(
+        Effect.flatMap((tasks) => tasks.list()),
+        Effect.map(({ tasks }) => tasks.find((candidate) => candidate.id === taskId)?.projectId),
+      );
+    return {
+      folder,
+      // Beside the General folders, as a user's chosen location would be.
+      target: path.join(path.dirname(scratchRoot), "projects", name),
+      createThread,
+      createTask,
+      taskProject,
+    };
+  });
+  const shellOf = (threadId: ThreadId) =>
+    Orchestrator.OrchestratorV2.pipe(
+      Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
+    );
+  const exists = (target: string) =>
+    FileSystem.FileSystem.pipe(Effect.flatMap((fileSystem) => fileSystem.exists(target)));
+  const startRun = (threadId: ThreadId) =>
+    Orchestrator.OrchestratorV2.pipe(
+      Effect.flatMap((orchestrator) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-run`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-run`),
+          text: "Keep this run active.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        }),
+      ),
+    );
+  // Threads a provider makes under a main thread, which no command creates.
+  const addSubagent = Effect.fn(function* (
+    name: string,
+    parent: ThreadId,
+    root: ThreadId,
+    worktreePath: string,
+  ) {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const id = ThreadId.make(name);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${name}:created`),
+          type: "thread.created",
+          threadId: id,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            createdBy: "agent",
+            creationSource: "provider",
+            id,
+            projectId: SCRATCH_PROJECT_ID,
+            title: name,
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: parent,
+              relationshipToParent: "subagent",
+              rootThreadId: root,
+            },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+      ],
+    });
+    return id;
+  });
+  const hasGit = (folder: string) => exists(`${folder}/.git`);
+
+  it.effect("moves every thread in the folder and its bound tasks into one project", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { folder, createThread, createTask, taskProject } = yield* setup("moves");
+      const threadId = yield* createThread("main", folder);
+      const siblingId = yield* createThread("sibling", folder);
+      const otherId = yield* createThread("other", `${folder}-elsewhere`);
+      const taskId = yield* createTask(siblingId);
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("promotion-moves-sibling-archive"),
         threadId: siblingId,
       });
 
-      const { projectId } = yield* promotion.promote({ threadId });
+      const { projectId } = yield* moves.toNewProject({ threadId });
 
       const project = yield* projects.getById(projectId);
       assert.equal(Option.getOrUndefined(project)?.workspaceRoot, folder);
@@ -10655,46 +10795,194 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         const shell = yield* shellOf(id);
         assert.equal(shell?.projectId, projectId);
         assert.isNull(shell?.worktreePath);
+        assert.isNull(shell?.movedFrom ?? null);
       }
       assert.equal((yield* shellOf(otherId))?.projectId, SCRATCH_PROJECT_ID);
-      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
-      assert.equal(saved?.projectId, projectId);
-      assert.deepEqual(yield* promotion.promote({ threadId }), { projectId });
+      assert.equal(yield* taskProject(taskId), projectId);
+      assert.isTrue(yield* exists(folder));
+      assert.deepEqual(yield* moves.toNewProject({ threadId }), { projectId });
+    }),
+  );
+
+  it.effect.each(["current", "earlier"] as const)(
+    "moves the %s General folder to the chosen place and makes it the project",
+    (which) =>
+      Effect.gen(function* () {
+        const moves = yield* ThreadProjectMove.ThreadProjectMove;
+        const projects = yield* ProjectService.ProjectService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { folder, target, createThread, createTask, taskProject } = yield* setup(
+          `relocates-${which}`,
+          { earlierFolder: which === "earlier" },
+        );
+        const threadId = yield* createThread("main", folder);
+        const siblingId = yield* createThread("sibling", folder);
+        const taskId = yield* createTask(siblingId);
+
+        const result = yield* moves.toNewProject({
+          threadId,
+          workspaceRoot: target,
+          initializeGit: true,
+        });
+
+        assert.deepEqual(Object.keys(result), ["projectId"]);
+        assert.isFalse(yield* exists(folder));
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(target, "notes.txt")),
+          `relocates-${which}`,
+        );
+        assert.isTrue(yield* hasGit(target));
+        const project = yield* projects.getById(result.projectId);
+        assert.equal(Option.getOrUndefined(project)?.workspaceRoot, target);
+        for (const id of [threadId, siblingId]) {
+          const shell = yield* shellOf(id);
+          assert.equal(shell?.projectId, result.projectId);
+          assert.isNull(shell?.worktreePath);
+          assert.deepEqual(shell?.movedFrom, {
+            projectId: SCRATCH_PROJECT_ID,
+            folder,
+            folderMoved: true,
+            afterRunOrdinal: 0,
+          });
+        }
+        assert.equal(yield* taskProject(taskId), result.projectId);
+      }),
+  );
+
+  it.effect("does not set up git unless asked, and a git failure does not fail the move", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const path = yield* Path.Path;
+      const plain = yield* setup("git-plain");
+      const plainThread = yield* plain.createThread("main", plain.folder);
+      yield* moves.toNewProject({ threadId: plainThread, workspaceRoot: plain.target });
+      assert.isFalse(yield* hasGit(plain.target));
+
+      const failing = yield* setup("git-failing");
+      const failingThread = yield* failing.createThread("main", failing.folder);
+      const failingTarget = path.join(failing.target, "git-fails");
+      const result = yield* moves.toNewProject({
+        threadId: failingThread,
+        workspaceRoot: failingTarget,
+        initializeGit: true,
+      });
+
+      assert.equal(result.gitError, "Git could not be set up in the new project.");
+      assert.isTrue(yield* exists(failingTarget));
+      assert.equal((yield* shellOf(failingThread))?.projectId, result.projectId);
+    }),
+  );
+
+  it.effect("puts a project with no chosen place in the folder new projects go to", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const path = yield* Path.Path;
+      const { folder, target, createThread } = yield* setup("default-place");
+      const threadId = yield* createThread("main", folder);
+      const base = path.dirname(target);
+      yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+        addProjectBaseDirectory: base,
+      });
+
+      yield* moves.toNewProject({ threadId, title: "Todo App!", workspaceRoot: null });
+
+      assert.isTrue(yield* exists(`${base}/todo-app/notes.txt`));
+      assert.isFalse(yield* exists(folder));
+    }),
+  );
+
+  it.effect("leaves everything alone when the target cannot be used", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const projects = yield* ProjectService.ProjectService;
+      const refusals = [
+        { workspaceRoot: (target: string) => target, reason: "already exists" },
+        { workspaceRoot: () => "projects/relative", reason: "Pick a full folder path." },
+        {
+          workspaceRoot: (_target: string, folder: string) => `${folder}/nested`,
+          reason: "Pick a folder outside the General folder.",
+        },
+        {
+          workspaceRoot: (_target: string, folder: string) => `${folder}-renamed`,
+          reason: "Pick a folder outside the General folder.",
+        },
+      ];
+      for (const [index, refusal] of refusals.entries()) {
+        const { folder, target, createThread } = yield* setup(`refuses-${index}`);
+        const threadId = yield* createThread("main", folder);
+        yield* fileSystem.makeDirectory(target, { recursive: true });
+
+        const error = yield* moves
+          .toNewProject({ threadId, workspaceRoot: refusal.workspaceRoot(target, folder) })
+          .pipe(Effect.flip);
+
+        assert.include(error.message, refusal.reason);
+        assert.isTrue(yield* exists(`${folder}/notes.txt`));
+        assert.isFalse(yield* exists(`${folder}/nested`));
+        assert.isTrue(Option.isNone(yield* projects.getByWorkspaceRoot(target)));
+        assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+        assert.equal((yield* shellOf(threadId))?.worktreePath, folder);
+      }
     }),
   );
 
   it.effect("changes nothing while a thread in the folder is busy", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
       const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const { folder, createThread } = yield* setup("busy");
+      const { folder, target, createThread } = yield* setup("busy");
       const threadId = yield* createThread("idle", folder);
       const busyId = yield* createThread("delegate", folder);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("promotion-busy-message"),
-        threadId: busyId,
-        messageId: MessageId.make("promotion-busy-message"),
-        text: "Keep this run active.",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
+      yield* startRun(busyId);
 
-      const error = yield* promotion.promote({ threadId }).pipe(Effect.flip);
+      for (const workspaceRoot of [undefined, target]) {
+        const error = yield* moves.toNewProject({ threadId, workspaceRoot }).pipe(Effect.flip);
+        assert.equal(error.message, '"busy delegate" is still working. Finish or stop it first.');
+      }
 
-      assert.equal(error.message, '"busy delegate" is still working. Finish or stop it first.');
       assert.isTrue(Option.isNone(yield* projects.getByWorkspaceRoot(folder)));
+      assert.isTrue(yield* exists(folder));
+      assert.isFalse(yield* exists(target));
       assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
     }),
   );
 
+  it.effect(
+    "puts the folder, project, threads and tasks back when a thread's move is refused",
+    () =>
+      Effect.gen(function* () {
+        const moves = yield* ThreadProjectMove.ThreadProjectMove;
+        const projects = yield* ProjectService.ProjectService;
+        const { folder, target, createThread, createTask, taskProject } = yield* setup("rollback");
+        const siblingId = yield* createThread("sibling", folder);
+        // Moves last, so the sibling has already moved when it is refused.
+        const threadId = yield* createThread(`main${REFUSED_MOVE_SUFFIX}`, folder);
+        const taskId = yield* createTask(siblingId);
+
+        const error = yield* moves
+          .toNewProject({ threadId, workspaceRoot: target, initializeGit: true })
+          .pipe(Effect.flip);
+
+        assert.equal(error.message, "refused");
+        assert.isTrue(yield* exists(`${folder}/notes.txt`));
+        assert.isFalse(yield* hasGit(folder));
+        assert.isFalse(yield* exists(target));
+        assert.isTrue(Option.isNone(yield* projects.getByWorkspaceRoot(target)));
+        for (const id of [siblingId, threadId]) {
+          const shell = yield* shellOf(id);
+          assert.equal(shell?.projectId, SCRATCH_PROJECT_ID);
+          assert.equal(shell?.worktreePath, folder);
+          assert.isNull(shell?.movedFrom ?? null);
+        }
+        assert.equal(yield* taskProject(taskId), SCRATCH_PROJECT_ID);
+      }),
+  );
+
   it.effect("finishes a partial move from either thread", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { folder, createThread } = yield* setup("partial");
@@ -10707,29 +10995,35 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         workspaceRoot: folder,
       });
       yield* orchestrator.dispatch({
-        type: "thread.project.adopt-folder",
-        commandId: CommandId.make("promotion-partial-adopt"),
+        type: "thread.project.move",
+        commandId: CommandId.make("promotion-partial-move"),
         threadId: movedId,
         projectId: earlier.id,
+        worktreePath: null,
+        oldFolder: "unrecorded",
       });
 
-      assert.deepEqual(yield* promotion.promote({ threadId: movedId }), { projectId: earlier.id });
+      assert.deepEqual(yield* moves.toNewProject({ threadId: movedId }), {
+        projectId: earlier.id,
+      });
       assert.equal((yield* shellOf(leftId))?.projectId, earlier.id);
     }),
   );
 
-  it.effect("refuses a thread outside No project", () =>
+  it.effect("refuses a thread outside General", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-regular-" });
       const projectId = ProjectId.make("promotion-regular-project");
       const threadId = ThreadId.make("promotion-regular-thread");
       yield* projects.create({
         commandId: CommandId.make("promotion-regular-project"),
         projectId,
         title: "Regular",
-        workspaceRoot: "/tmp/runtime-layer-promotion-regular",
+        workspaceRoot: root,
       });
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -10746,12 +11040,143 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         worktreePath: null,
       });
 
-      const error = yield* promotion.promote({ threadId }).pipe(Effect.flip);
-
+      const error = yield* moves.toNewProject({ threadId }).pipe(Effect.flip);
       assert.equal(
         error.message,
-        "Only a No project thread with its own folder can become a project.",
+        "Only a General thread with its own folder can become a project.",
       );
+      const toProject = yield* moves.toExistingProject({ threadId, projectId }).pipe(Effect.flip);
+      assert.equal(toProject.message, "Only a General thread can move to a project.");
+    }),
+  );
+
+  it.effect("moves a thread with its subagents and side chats and leaves its files", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { folder, createThread } = yield* setup("existing");
+      const threadId = yield* createThread("main", folder);
+      const unrelatedId = yield* createThread("unrelated", folder);
+      const subagentId = yield* addSubagent("existing-subagent", threadId, threadId, folder);
+      const nestedId = yield* addSubagent("existing-nested", subagentId, threadId, folder);
+      const sideChatId = ThreadId.make("existing-side-chat");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("existing-side-chat-fork"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-thread-move-existing-",
+      });
+      const destination = yield* projects.create({
+        commandId: CommandId.make("existing-destination"),
+        projectId: ProjectId.make("existing-destination"),
+        title: "Destination",
+        workspaceRoot: root,
+      });
+
+      const result = yield* moves.toExistingProject({ threadId, projectId: destination.id });
+
+      assert.deepEqual(result, { projectId: destination.id });
+      for (const id of [threadId, subagentId, nestedId, sideChatId]) {
+        const shell = yield* shellOf(id);
+        assert.equal(shell?.projectId, destination.id, `${id} moved`);
+        assert.isNull(shell?.worktreePath);
+      }
+      assert.equal((yield* shellOf(unrelatedId))?.projectId, SCRATCH_PROJECT_ID);
+      assert.isTrue(yield* exists(`${folder}/notes.txt`));
+      assert.deepEqual((yield* shellOf(threadId))?.movedFrom, {
+        projectId: SCRATCH_PROJECT_ID,
+        folder,
+        folderMoved: false,
+        afterRunOrdinal: 0,
+      });
+    }),
+  );
+
+  it.effect("takes a thread back to its General folder, once", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const projects = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { folder, createThread, createTask, taskProject } = yield* setup("undo");
+      const threadId = yield* createThread("main", folder);
+      const sideThreadId = yield* addSubagent("undo-subagent", threadId, threadId, folder);
+      const taskId = yield* createTask(threadId);
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-undo-" });
+      const destination = yield* projects.create({
+        commandId: CommandId.make("undo-destination"),
+        projectId: ProjectId.make("undo-destination"),
+        title: "Destination",
+        workspaceRoot: root,
+      });
+      yield* moves.toExistingProject({ threadId, projectId: destination.id });
+      assert.equal(yield* taskProject(taskId), destination.id);
+
+      assert.deepEqual(yield* moves.undo({ threadId }), { projectId: SCRATCH_PROJECT_ID });
+
+      for (const id of [threadId, sideThreadId]) {
+        const shell = yield* shellOf(id);
+        assert.equal(shell?.projectId, SCRATCH_PROJECT_ID);
+        assert.equal(shell?.worktreePath, folder);
+        assert.isNull(shell?.movedFrom ?? null);
+      }
+      assert.equal(yield* taskProject(taskId), SCRATCH_PROJECT_ID);
+      const again = yield* moves.undo({ threadId }).pipe(Effect.flip);
+      assert.equal(again.message, "This thread has no move to undo.");
+
+      // The agent may have moved files over by now, and undo would leave those behind.
+      yield* moves.toExistingProject({ threadId, projectId: destination.id });
+      yield* startRun(threadId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("undo-run-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      const worked = yield* moves.undo({ threadId }).pipe(Effect.flip);
+      assert.equal(
+        worked.message,
+        "The agent has already worked in the project, so this can't be undone.",
+      );
+
+      yield* fileSystem.remove(folder, { recursive: true });
+      const gone = yield* moves.undo({ threadId }).pipe(Effect.flip);
+      assert.equal(gone.message, `The thread's old folder ${folder} is gone.`);
+      assert.equal((yield* shellOf(threadId))?.projectId, destination.id);
+    }),
+  );
+
+  it.effect("cannot undo a move that made the folder a project", () =>
+    Effect.gen(function* () {
+      const moves = yield* ThreadProjectMove.ThreadProjectMove;
+      const relocated = yield* setup("undo-relocated");
+      const relocatedId = yield* relocated.createThread("main", relocated.folder);
+      yield* moves.toNewProject({ threadId: relocatedId, workspaceRoot: relocated.target });
+      const inPlace = yield* setup("undo-in-place");
+      const inPlaceId = yield* inPlace.createThread("main", inPlace.folder);
+      yield* moves.toNewProject({ threadId: inPlaceId });
+
+      for (const threadId of [relocatedId, inPlaceId]) {
+        const error = yield* moves.undo({ threadId }).pipe(Effect.flip);
+        assert.equal(error.message, "This thread has no move to undo.");
+      }
     }),
   );
 });
@@ -10865,14 +11290,15 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
     }),
   );
 
-  it.effect("moves a thread into a project rooted at its own folder", () =>
+  it.effect("moves a thread to another project, ending its session when the folder changes", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const scratchProjectId = ProjectId.make("runtime-layer-adopt-scratch");
-      const folderProjectId = ProjectId.make("runtime-layer-adopt-folder");
-      const otherProjectId = ProjectId.make("runtime-layer-adopt-other");
-      const folder = "/tmp/runtime-layer-adopt-scratch/2026-01-01-notes-a1b2c3d4";
+      const eventSink = yield* EventSink.EventSinkV2;
+      const scratchProjectId = ProjectId.make("runtime-layer-move-scratch");
+      const folderProjectId = ProjectId.make("runtime-layer-move-folder");
+      const otherProjectId = ProjectId.make("runtime-layer-move-other");
+      const folder = "/tmp/runtime-layer-move-scratch/2026-01-01-notes-a1b2c3d4";
       const createProject = (projectId: ProjectId, workspaceRoot: string) =>
         projects.create({
           commandId: CommandId.make(`${projectId}-create`),
@@ -10895,55 +11321,147 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
           branch: null,
           worktreePath: folder,
         });
-      const adopt = (threadId: ThreadId, projectId: ProjectId, suffix: string) =>
-        orchestrator.dispatch({
-          type: "thread.project.adopt-folder",
-          commandId: CommandId.make(`${threadId}-adopt-${suffix}`),
-          threadId,
-          projectId,
+      const attachSession = Effect.fn(function* (threadId: ThreadId) {
+        const now = yield* DateTime.now;
+        const id = ProviderSessionId.make(`${threadId}-session`);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}-session-attached`),
+              type: "provider-session.attached",
+              threadId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                status: "ready",
+                cwd: folder,
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+            },
+          ],
         });
-      yield* createProject(scratchProjectId, "/tmp/runtime-layer-adopt-scratch");
+        return id;
+      });
+      const move = (
+        threadId: ThreadId,
+        suffix: string,
+        target: Omit<
+          Extract<
+            Parameters<typeof orchestrator.dispatch>[0],
+            { readonly type: "thread.project.move" }
+          >,
+          "type" | "commandId" | "threadId"
+        >,
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.project.move",
+          commandId: CommandId.make(`${threadId}-move-${suffix}`),
+          threadId,
+          ...target,
+        });
+      const detachedSessions = (commandId: CommandId) =>
+        eventSink.readByCommandId({ commandId }).pipe(
+          Stream.runCollect,
+          Effect.map((stored) =>
+            [...stored].flatMap(({ event }) =>
+              event.type === "provider-session.detached" ? [event.payload.providerSessionId] : [],
+            ),
+          ),
+        );
+      yield* createProject(scratchProjectId, "/tmp/runtime-layer-move-scratch");
       yield* createProject(folderProjectId, folder);
-      yield* createProject(otherProjectId, "/tmp/runtime-layer-adopt-other");
-      const idleThreadId = ThreadId.make("runtime-layer-adopt-idle");
-      const busyThreadId = ThreadId.make("runtime-layer-adopt-busy");
-      yield* createThread(idleThreadId);
-      yield* createThread(busyThreadId);
+      yield* createProject(otherProjectId, "/tmp/runtime-layer-move-other");
+      const inPlaceId = ThreadId.make("runtime-layer-move-in-place");
+      const idleId = ThreadId.make("runtime-layer-move-idle");
+      const busyId = ThreadId.make("runtime-layer-move-busy");
+      for (const threadId of [inPlaceId, idleId, busyId]) yield* createThread(threadId);
+      yield* attachSession(inPlaceId);
+      const idleSession = yield* attachSession(idleId);
+      const busySession = yield* attachSession(busyId);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("runtime-layer-adopt-busy-message"),
-        threadId: busyThreadId,
-        messageId: MessageId.make("runtime-layer-adopt-busy-message"),
+        commandId: CommandId.make("runtime-layer-move-busy-message"),
+        threadId: busyId,
+        messageId: MessageId.make("runtime-layer-move-busy-message"),
         text: "Keep this run active.",
         attachments: [],
         modelSelection,
         dispatchMode: { type: "start_immediately" },
       });
 
-      const otherFolder = yield* adopt(idleThreadId, otherProjectId, "other").pipe(Effect.flip);
-      assert.equal(
-        otherFolder.cause,
-        `Thread ${idleThreadId} does not work in /tmp/runtime-layer-adopt-other.`,
-      );
-      const missing = yield* adopt(idleThreadId, ProjectId.make("missing"), "missing").pipe(
-        Effect.flip,
-      );
-      assert.equal(missing.cause, `Thread ${idleThreadId} cannot move to missing project missing.`);
-      const busy = yield* adopt(busyThreadId, folderProjectId, "busy").pipe(Effect.flip);
+      const missing = yield* move(idleId, "missing", {
+        projectId: ProjectId.make("missing"),
+        worktreePath: null,
+        oldFolder: "stayed",
+      }).pipe(Effect.flip);
+      assert.equal(missing.cause, `Thread ${idleId} cannot move to missing project missing.`);
+      const busy = yield* move(busyId, "busy", {
+        projectId: otherProjectId,
+        worktreePath: null,
+        oldFolder: "stayed",
+      }).pipe(Effect.flip);
       assert.equal(
         busy.cause,
-        `Thread ${busyThreadId} still has work in progress. Finish or stop it first.`,
+        `Thread ${busyId} still has work in progress. Finish or stop it first.`,
       );
 
-      yield* adopt(idleThreadId, folderProjectId, "folder");
-      const shell = yield* orchestrator.getShellSnapshot();
-      const moved = shell.threads.find((thread) => thread.id === idleThreadId);
-      assert.equal(moved?.projectId, folderProjectId);
+      // The folder is the project's root, so nothing about the thread's cwd changes.
+      yield* move(inPlaceId, "in-place", {
+        projectId: folderProjectId,
+        worktreePath: null,
+        oldFolder: "unrecorded",
+      });
+      assert.deepEqual(yield* detachedSessions(CommandId.make(`${inPlaceId}-move-in-place`)), []);
+      const inPlace = yield* orchestrator.getThreadShell(inPlaceId);
+      assert.equal(inPlace?.projectId, folderProjectId);
+      assert.isNull(inPlace?.worktreePath);
+      assert.isNull(inPlace?.movedFrom ?? null);
+
+      yield* move(idleId, "other", {
+        projectId: otherProjectId,
+        worktreePath: null,
+        oldFolder: "stayed",
+      });
+      assert.deepEqual(yield* detachedSessions(CommandId.make(`${idleId}-move-other`)), [
+        idleSession,
+      ]);
+      const moved = yield* orchestrator.getThreadShell(idleId);
+      assert.equal(moved?.projectId, otherProjectId);
       assert.isNull(moved?.worktreePath);
-      const stayed = shell.threads.find((thread) => thread.id === busyThreadId);
-      assert.equal(stayed?.projectId, scratchProjectId);
+      assert.deepEqual(moved?.movedFrom, {
+        projectId: scratchProjectId,
+        folder,
+        folderMoved: false,
+        afterRunOrdinal: 0,
+      });
+
+      // The agent asked: its turn ends with the move, and its follow-up is queued with it.
+      const continuationId = MessageId.make("runtime-layer-move-continuation");
+      yield* move(busyId, "ending", {
+        projectId: otherProjectId,
+        worktreePath: null,
+        oldFolder: "stayed",
+        endActiveTurn: true,
+        continuation: { messageId: continuationId, text: "Carry on in the project." },
+      });
+      assert.deepEqual(yield* detachedSessions(CommandId.make(`${busyId}-move-ending`)), [
+        busySession,
+      ]);
+      const ended = yield* orchestrator.getThreadProjection(busyId);
+      assert.equal(ended.thread.projectId, otherProjectId);
+      assert.equal(
+        ended.messages.find((message) => message.id === continuationId)?.text,
+        "Carry on in the project.",
+      );
     }),
   );
 });

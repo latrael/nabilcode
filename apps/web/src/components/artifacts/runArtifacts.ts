@@ -5,6 +5,7 @@ import type { RunId, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { create } from "zustand";
 
+import { movedFolderOf } from "~/lib/movedFolderPaths";
 import { useProject, useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { environmentThreadDetails } from "~/state/threads";
 import {
@@ -57,6 +58,8 @@ export function useArtifactContext(
   return {
     cwd: cwd ?? thread?.worktreePath ?? project?.workspaceRoot ?? null,
     isChat: project !== null && isScratchProject(project, scratchRoot),
+    movedFolder: movedFolderOf(thread?.source.movedFrom, project?.workspaceRoot),
+    chatFolder: thread?.source.movedFrom?.folder ?? null,
   };
 }
 
